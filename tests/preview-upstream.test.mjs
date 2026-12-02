@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { installedDependencyManifest, npmCliCandidates, productionPackageClosure, verifyInstalledRuntimeDependencies } from '../scripts/stage-preview-runtime.mjs'
+import { installedDependencyManifest, npmCliCandidates, productionPackageClosure, verifyInstalledRuntimeDependencies, verifyOfficeZipParserPolicy } from '../scripts/stage-preview-runtime.mjs'
 import { DEFAULT_PLUGINS, PREVIEW_DEFAULT_PLUGINS, defaultsForProduct } from '../launcher/default-plugins.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -413,4 +413,22 @@ test('source-pack staging rejects external links unless a development source wor
   t.after(() => rm(third, { recursive: true, force: true }))
   await symlink(third, path.join(external, 'third'), process.platform === 'win32' ? 'junction' : 'dir')
   await assert.rejects(verifyInstalledRuntimeDependencies(fixture, options), /dependency path escapes runtime/)
+})
+
+test('Office ZIP parser policy covers newer libreoffice-kit versions via range override and rejects vulnerable fflate', async () => {
+  const app = JSON.parse(await readFile(path.join(root, 'app/package.json'), 'utf8'))
+  assert.equal(app.overrides['fflate@>=0.8.0 <0.8.3'], '0.8.3',
+    'range override ensures newer libreoffice-kit releases still receive the patched ZIP parser')
+  assert.equal(
+    verifyOfficeZipParserPolicy(app.overrides, { version: '0.2.4' }, { version: '0.8.3' }),
+    '0.8.3',
+  )
+  assert.equal(
+    verifyOfficeZipParserPolicy(app.overrides, { version: '0.3.0' }, { version: '0.8.4' }),
+    '0.8.4',
+  )
+  assert.throws(
+    () => verifyOfficeZipParserPolicy(app.overrides, { version: '0.2.4' }, { version: '0.8.2' }),
+    /must be >= 0\.8\.3/,
+  )
 })

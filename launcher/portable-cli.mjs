@@ -32,6 +32,7 @@ import {
   parseCli,
   queryBrowserProcesses,
   queryProcess,
+  resolveDesktopBridgePatch,
   retirePendingExtensionOperation,
   writeJsonAtomic,
 } from './portable-core.mjs'
@@ -636,10 +637,17 @@ async function startAttempt(noBrowser, portRetry, startedAt) {
     : path.join('/tmp', `dshp-${process.pid}-${randomBytes(8).toString('hex')}.sock`)
   if (process.platform !== 'win32') rmSync(controlPipe, { force: true })
   const controlToken = randomBytes(32).toString('hex')
+  const bridgePatch = resolveDesktopBridgePatch(layout, { profile: 'web', env: process.env })
+  startupLog(startedAt, 'desktop-bridge-patch-selected', {
+    mode: bridgePatch.mode,
+    marketDisabled: bridgePatch.marketDisabled,
+    reason: bridgePatch.reason,
+    communityMarket: bridgePatch.communityMarket,
+  })
   const child = spawn(layout.nodeExe, [
     layout.hostBin,
     layout.dshBin,
-    '--patch', layout.desktopBridgePatch,
+    '--patch', bridgePatch.patch,
     '--profile', 'web',
     '--no-open',
     '--host', '127.0.0.1', '--port', String(port),

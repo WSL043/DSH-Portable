@@ -134,33 +134,94 @@ namespace DshPortable
 
         private void ConfigureDesktopLoadingSurface(string message, bool showDetail)
         {
-            launchContent.Size = new Size(360, showDetail ? 164 : 140);
-            productIcon.Location = new Point(162, 0);
-            productIcon.Size = new Size(36, 36);
+            desktopLoadingActive = true;
+            desktopLoadingShowDetail = showDetail;
+            if (desktopLoadingTitleFont == null)
+                desktopLoadingTitleFont = new Font("Segoe UI Semibold", 12F, FontStyle.Bold, GraphicsUnit.Point);
+            if (desktopLoadingStatusFont == null)
+                desktopLoadingStatusFont = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+
             productIcon.Visible = true;
             productLabel.Text = "DeepSeek Harness";
-            productLabel.Location = new Point(0, 44);
-            productLabel.Size = new Size(360, 24);
             productLabel.TextAlign = ContentAlignment.MiddleCenter;
-            productLabel.Font = new Font("Segoe UI Semibold", 12F, FontStyle.Bold, GraphicsUnit.Point);
-            activityRing.Location = new Point(170, 80);
-            activityRing.Size = new Size(20, 20);
+            productLabel.Font = desktopLoadingTitleFont;
             activityRing.Indeterminate = true;
             activityRing.Value = 0;
             activityRing.Visible = true;
-            statusLabel.Location = new Point(0, 112);
-            statusLabel.Size = new Size(360, 20);
             statusLabel.AutoEllipsis = true;
             statusLabel.TextAlign = ContentAlignment.MiddleCenter;
-            statusLabel.Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+            statusLabel.Font = desktopLoadingStatusFont;
             statusLabel.Text = message;
-            progressDetail.Location = new Point(0, 140);
-            progressDetail.Size = new Size(360, 20);
             progressDetail.TextAlign = ContentAlignment.MiddleCenter;
+            progressDetail.Font = desktopLoadingStatusFont;
             progressDetail.Visible = showDetail;
             detailsBox.Visible = false;
             copyButton.Visible = false;
             closeButton.Visible = false;
+            ApplyDesktopLoadingLayout(DeviceDpi);
+        }
+
+        private void ApplyDesktopLoadingLayout(int dpi)
+        {
+            int effectiveDpi = dpi > 0 ? dpi : (DeviceDpi > 0 ? DeviceDpi : 96);
+            int baseWidth = DesktopTitleStrip.ScalePixels(360, effectiveDpi);
+            int horizontalPad = DesktopTitleStrip.ScalePixels(24, effectiveDpi);
+            int iconSize = DesktopTitleStrip.ScalePixels(36, effectiveDpi);
+            int ringSize = DesktopTitleStrip.ScalePixels(20, effectiveDpi);
+            int gapAfterIcon = DesktopTitleStrip.ScalePixels(8, effectiveDpi);
+            int gapAfterTitle = DesktopTitleStrip.ScalePixels(12, effectiveDpi);
+            int gapAfterRing = DesktopTitleStrip.ScalePixels(12, effectiveDpi);
+            int gapAfterStatus = DesktopTitleStrip.ScalePixels(8, effectiveDpi);
+            int textVerticalPad = DesktopTitleStrip.ScalePixels(4, effectiveDpi);
+
+            Size titleSize = DesktopTitleStrip.MeasureText(productLabel, productLabel.Text ?? "DeepSeek Harness", productLabel.Font);
+            Size statusSize = DesktopTitleStrip.MeasureText(
+                statusLabel,
+                string.IsNullOrEmpty(statusLabel.Text) ? "DeepSeek Harness" : statusLabel.Text,
+                statusLabel.Font);
+            Size detailSize = desktopLoadingShowDetail
+                ? DesktopTitleStrip.MeasureText(
+                    progressDetail,
+                    string.IsNullOrEmpty(progressDetail.Text) ? "0%" : progressDetail.Text,
+                    progressDetail.Font)
+                : Size.Empty;
+
+            int desiredWidth = Math.Max(baseWidth, Math.Max(titleSize.Width, Math.Max(statusSize.Width, detailSize.Width)) + horizontalPad);
+            int maxWidth = launchPanel.ClientSize.Width > horizontalPad * 2
+                ? Math.Max(baseWidth, launchPanel.ClientSize.Width - horizontalPad * 2)
+                : desiredWidth;
+            int contentWidth = Math.Min(desiredWidth, maxWidth);
+
+            int titleHeight = Math.Max(DesktopTitleStrip.ScalePixels(24, effectiveDpi), titleSize.Height + textVerticalPad);
+            int statusHeight = Math.Max(DesktopTitleStrip.ScalePixels(20, effectiveDpi), statusSize.Height + textVerticalPad);
+            int detailHeight = Math.Max(DesktopTitleStrip.ScalePixels(20, effectiveDpi), detailSize.Height + textVerticalPad);
+
+            int y = 0;
+            productIcon.Location = new Point((contentWidth - iconSize) / 2, y);
+            productIcon.Size = new Size(iconSize, iconSize);
+            y += iconSize + gapAfterIcon;
+
+            productLabel.Location = new Point(0, y);
+            productLabel.Size = new Size(contentWidth, titleHeight);
+            y += titleHeight + gapAfterTitle;
+
+            activityRing.Location = new Point((contentWidth - ringSize) / 2, y);
+            activityRing.Size = new Size(ringSize, ringSize);
+            y += ringSize + gapAfterRing;
+
+            statusLabel.Location = new Point(0, y);
+            statusLabel.Size = new Size(contentWidth, statusHeight);
+            y += statusHeight;
+
+            if (desktopLoadingShowDetail)
+            {
+                y += gapAfterStatus;
+                progressDetail.Location = new Point(0, y);
+                progressDetail.Size = new Size(contentWidth, detailHeight);
+                y += detailHeight;
+            }
+
+            launchContent.Size = new Size(contentWidth, y + DesktopTitleStrip.ScalePixels(8, effectiveDpi));
             CenterLaunchContent();
         }
 
@@ -189,7 +250,7 @@ namespace DshPortable
                     MessageBox.Show(
                         this,
                         L("无法打开 DSH 终端。\n\n", "Could not open DSH Terminal.\n\n") + error.Message,
-                        "DeepSeek-Herness",
+                        "DeepSeek Harness",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error);
                 }

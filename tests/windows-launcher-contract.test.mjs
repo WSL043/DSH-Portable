@@ -379,3 +379,26 @@ test('native startup history survives a locked latest log and concurrent writers
     for (const worker of ['one', 'two']) for (let index = 0; index < 32; index++) assert.ok(phases.has(worker + '-' + index))
   }
 })
+
+test('the portable WebView profile can follow DSH_PORTABLE_DATA_ROOT', async () => {
+  const source = await readFile(path.join(projectRoot, 'launcher/windows/LauncherWindow.WebView.cs'), 'utf8')
+  assert.match(source, /Environment\.GetEnvironmentVariable\("DSH_PORTABLE_DATA_ROOT"\)/)
+  assert.match(source, /Path\.Combine\(\s*ResolvePortableDataRoot\(\),\s*"webview2",\s*ResolvePortableInstanceId\(\),\s*ResolvePortableLocationKey\(\)\)/)
+  assert.match(source, /if \(!Path\.IsPathRooted\(configured\)\)/)
+  assert.doesNotMatch(source, /LocalApplicationData\),\s*"DSH-Portable",\s*"webview2"/)
+})
+
+test('the desktop loading surface scales with DPI and measures text height to avoid clipping at 200% scaling', async () => {
+  const [traySource, chromeSource, portableSource] = await Promise.all([
+    readFile(path.join(projectRoot, 'launcher/windows/LauncherWindow.Tray.cs'), 'utf8'),
+    readFile(path.join(projectRoot, 'launcher/windows/LauncherWindow.Chrome.cs'), 'utf8'),
+    readFile(path.join(projectRoot, 'launcher/windows/DSH-Portable.cs'), 'utf8'),
+  ])
+  assert.match(traySource, /ApplyDesktopLoadingLayout\(DeviceDpi\)/)
+  assert.match(traySource, /DesktopTitleStrip\.ScalePixels\(360, effectiveDpi\)/)
+  assert.match(traySource, /DesktopTitleStrip\.MeasureText\(productLabel,/)
+  assert.match(traySource, /DesktopTitleStrip\.MeasureText\(\s*statusLabel,/)
+  assert.doesNotMatch(traySource, /"DeepSeek-Herness"/)
+  assert.match(chromeSource, /if \(desktopLoadingActive && launchPanel\.Visible\)\s*ApplyDesktopLoadingLayout\(newDpi\);/)
+  assert.match(portableSource, /if \(desktopLoadingActive && launchPanel\.Visible\)\s*ApplyDesktopLoadingLayout\(DeviceDpi\);/)
+})

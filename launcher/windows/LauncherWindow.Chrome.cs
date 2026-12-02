@@ -167,12 +167,15 @@ namespace DshPortable
             if (desktopStart && message.Msg == 0x02E0) // WM_DPICHANGED
             {
                 base.WndProc(ref message);
+                int newDpi = (int)(message.WParam.ToInt64() & 0xffff);
                 if (desktopMenu != null)
                 {
-                    ((DesktopTitleStrip)desktopMenu).ApplyLayout((int)(message.WParam.ToInt64() & 0xffff));
+                    ((DesktopTitleStrip)desktopMenu).ApplyLayout(newDpi);
                     ApplyDesktopChrome();
                     FitWebViewToClient();
                 }
+                if (desktopLoadingActive && launchPanel.Visible)
+                    ApplyDesktopLoadingLayout(newDpi);
                 return;
             }
             if (desktopStart && !fullscreen && message.Msg == 0x0085)

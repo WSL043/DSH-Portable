@@ -224,14 +224,24 @@ namespace DshPortable
 
         private void RestoreFailureIdentity()
         {
+            desktopLoadingActive = false;
+            int dpi = DeviceDpi > 0 ? DeviceDpi : 96;
+            int iconSize = DesktopTitleStrip.ScalePixels(40, dpi);
+            int padX = DesktopTitleStrip.ScalePixels(24, dpi);
+            int padY = DesktopTitleStrip.ScalePixels(20, dpi);
+            int textX = padX + iconSize + DesktopTitleStrip.ScalePixels(16, dpi);
+            int textWidth = Math.Max(DesktopTitleStrip.ScalePixels(480, dpi), launchContent.Width - textX - padX);
             productIcon.Visible = true;
-            productIcon.Location = new Point(24, 20);
-            productIcon.Size = new Size(40, 40);
+            productIcon.Location = new Point(padX, padY);
+            productIcon.Size = new Size(iconSize, iconSize);
             productLabel.Text = "DeepSeek Harness";
-            productLabel.Location = new Point(80, 18);
-            productLabel.Size = new Size(480, 30);
             productLabel.TextAlign = ContentAlignment.MiddleLeft;
             productLabel.Font = new Font("Segoe UI Semibold", 14F, FontStyle.Bold, GraphicsUnit.Point);
+            int titleHeight = Math.Max(
+                DesktopTitleStrip.ScalePixels(30, dpi),
+                DesktopTitleStrip.MeasureText(productLabel, productLabel.Text, productLabel.Font).Height + DesktopTitleStrip.ScalePixels(4, dpi));
+            productLabel.Location = new Point(textX, DesktopTitleStrip.ScalePixels(18, dpi));
+            productLabel.Size = new Size(textWidth, titleHeight);
             statusLabel.TextAlign = ContentAlignment.MiddleLeft;
             statusLabel.Font = new Font("Segoe UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
         }

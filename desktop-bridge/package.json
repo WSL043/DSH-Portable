@@ -8,6 +8,7 @@
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./cordis.desktop-only.patch.yml": "./cordis.desktop-only.patch.yml",
     "./package.json": "./package.json"
   },
   "dsh": {
@@ -27,7 +28,8 @@
     "lib/index.js",
     "lib/pnpm-service.mjs",
     "lib/client.js",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "cordis.desktop-only.patch.yml"
   ],
   "license": "Apache-2.0"
 }

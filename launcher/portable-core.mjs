@@ -1403,4 +1403,63 @@ export async function acquireLaunchLockWithWait(layout, waitForLockMs = 0, adapt
   }
 }
 
+const COMMUNITY_PLUGIN_MARKET_PACKAGES = ['dshmarket', 'dsh-market']
+
+function isCommunityMarketDisabledInPatch(patchText, packageName) {
+  if (!patchText) return false
+  const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // Match a YAML block referencing the community market id/name followed by disabled: true before the next list item.
+  const blockPattern = new RegExp(`(?:^|\\n)[ \\t]*-[ \\t]+(?:id|name):[ \\t]*['"]?${escaped}['"]?(?:\\n(?![ \\t]*-[ \\t]).*)*?\\n[ \\t]+disabled:[ \\t]*true\\b`, 'm')
+  return blockPattern.test(patchText)
+}
+
+export function detectCommunityPluginMarket(layout, { profile = 'web', exists = existsSync, read = readFileSync } = {}) {
+  const profileDir = path.join(layout.dshHome, 'profiles', profile)
+  const manifestPath = path.join(profileDir, 'package.json')
+  if (!exists(manifestPath)) return null
+  let manifest
+  try {
+    manifest = JSON.parse(read(manifestPath, 'utf8'))
+  } catch {
+    return null
+  }
+  const declared = new Set([
+    ...Object.keys(manifest?.dependencies ?? {}),
+    ...Object.keys(manifest?.optionalDependencies ?? {}),
+  ])
+  const patchPath = path.join(profileDir, 'cordis.patch.yml')
+  let patchText = ''
+  if (exists(patchPath)) {
+    try { patchText = read(patchPath, 'utf8') } catch {}
+  }
+  for (const name of COMMUNITY_PLUGIN_MARKET_PACKAGES) {
+    if (!declared.has(name)) continue
+    if (isCommunityMarketDisabledInPatch(patchText, name)) continue
+    return name
+  }
+  return null
+}
+
+export function resolveDesktopBridgePatch(layout, { profile = 'web', env = process.env, exists = existsSync, read = readFileSync } = {}) {
+  const rawMode = String(env?.DSH_PORTABLE_MARKET_MODE ?? 'auto').trim().toLowerCase()
+  const mode = ['auto', 'builtin', 'community', 'off'].includes(rawMode) ? rawMode : 'auto'
+  const desktopOnly = path.join(path.dirname(layout.desktopBridgePatch), 'cordis.desktop-only.patch.yml')
+  const hasDesktopOnly = exists(desktopOnly)
+
+  if (mode === 'builtin') {
+    return { patch: layout.desktopBridgePatch, mode, marketDisabled: false, reason: 'explicit-builtin', communityMarket: null }
+  }
+  if (mode === 'community' || mode === 'off') {
+    if (hasDesktopOnly) {
+      return { patch: desktopOnly, mode, marketDisabled: true, reason: `explicit-${mode}`, communityMarket: null }
+    }
+    return { patch: layout.desktopBridgePatch, mode, marketDisabled: false, reason: 'desktop-only-patch-missing', communityMarket: null }
+  }
+  const communityMarket = detectCommunityPluginMarket(layout, { profile, exists, read })
+  if (communityMarket && hasDesktopOnly) {
+    return { patch: desktopOnly, mode, marketDisabled: true, reason: 'community-market-detected', communityMarket }
+  }
+  return { patch: layout.desktopBridgePatch, mode, marketDisabled: false, reason: 'default-builtin', communityMarket }
+}
+
 export const PORT_RANGE = Object.freeze({ first: DEFAULT_PORT, last: MAX_PORT })

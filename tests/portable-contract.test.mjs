@@ -398,7 +398,8 @@ test('portable startup owns the desktop surface without allowing official DSH to
   const source = await readFile(path.join(projectRoot, 'launcher', 'portable-cli.mjs'), 'utf8')
   assert.match(source, /typeof result\.output === 'string'/)
   assert.match(source, /typeof result\.ok === 'boolean'/)
-  assert.match(source, /'--patch',\s*layout\.desktopBridgePatch,[\s\S]*'--profile',\s*'web',[\s\S]*'--no-open'/)
+  assert.match(source, /const bridgePatch = resolveDesktopBridgePatch\(layout,/)
+  assert.match(source, /'--patch',\s*bridgePatch\.patch,[\s\S]*'--profile',\s*'web',[\s\S]*'--no-open'/)
   assert.ok(
     source.indexOf("'--patch'") < source.indexOf("'--no-open'")
       && source.indexOf("'--no-open'") < source.indexOf("'--host', '127.0.0.1'"),

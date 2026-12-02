@@ -37,6 +37,7 @@ function fixture({ owned = true, details = 'host failed', cleanupError = null, q
     process: { platform: 'win32', env: {} }, randomUUID: () => 'fixture',
     randomBytes: () => ({ toString: () => 'fixture' }),
     spawn: () => ({ pid: 123, unref() {} }), buildDshEnv: () => ({}),
+    resolveDesktopBridgePatch: current => ({ patch: current.desktopBridgePatch, mode: 'auto', marketDisabled: false, reason: 'default-builtin', communityMarket: null }),
     writeJsonAtomic: async (_filename, state) => { writtenState = state },
     waitForHost: async () => null, tailSince: () => details,
     startupLog: (_startedAt, phase) => phases.push(phase),

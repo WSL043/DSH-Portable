@@ -49,6 +49,38 @@ function npmCliFromRuntime(explicit) {
   return candidate
 }
 
+const MIN_SAFE_OFFICE_FFLATE = '0.8.3'
+
+function parseSemverTuple(version) {
+  const match = String(version ?? '').trim().match(/^(\d+)\.(\d+)\.(\d+)/)
+  return match ? match.slice(1).map(Number) : null
+}
+
+function compareSemverTuple(left, right) {
+  for (let index = 0; index < 3; index++) {
+    if (left[index] !== right[index]) return left[index] - right[index]
+  }
+  return 0
+}
+
+export function verifyOfficeZipParserPolicy(overrides, office, installedFflate) {
+  const minSafe = parseSemverTuple(MIN_SAFE_OFFICE_FFLATE)
+  const actual = parseSemverTuple(installedFflate?.version)
+  assert.ok(actual && compareSemverTuple(actual, minSafe) >= 0,
+    `staged Office ZIP parser fflate@${installedFflate?.version ?? 'unknown'} must be >= ${MIN_SAFE_OFFICE_FFLATE}`)
+  const exactOverride = overrides?.[`@deepseek-ai/libreoffice-kit@${office?.version}`]?.fflate
+  const rangeOverride = overrides?.['fflate@>=0.8.0 <0.8.3']
+  const reviewedParser = exactOverride ?? rangeOverride
+  if (reviewedParser) {
+    const reviewedTuple = parseSemverTuple(reviewedParser)
+    assert.ok(reviewedTuple && compareSemverTuple(reviewedTuple, minSafe) >= 0,
+      `Office ZIP parser override for ${office?.version} must be >= ${MIN_SAFE_OFFICE_FFLATE}`)
+    assert.ok(compareSemverTuple(actual, reviewedTuple) >= 0,
+      'staged Office ZIP parser must use the reviewed patched version or newer')
+  }
+  return installedFflate.version
+}
+
 export async function installedDependencyManifest(ownerManifest, packageName) {
   // Resolve the public entry point first. Packages may deliberately omit
   // ./package.json from exports, so requiring that private subpath is invalid.
@@ -363,11 +395,8 @@ export async function stagePreviewRuntime({ packedRoot, output, npmCli, lockFile
   const officeManifest = path.join(output, 'node_modules', '@deepseek-ai', 'libreoffice-kit', 'package.json')
   if (existsSync(officeManifest)) {
     const office = JSON.parse(await readFile(officeManifest, 'utf8'))
-    const reviewedParser = manifest.overrides?.[`@deepseek-ai/libreoffice-kit@${office.version}`]?.fflate
-    assert.equal(reviewedParser, '0.8.3', `Office ZIP parser override for ${office.version} must be reviewed`)
     const fflate = await installedDependencyManifest(officeManifest, 'fflate')
-    assert.equal(fflate.version, reviewedParser,
-      'staged Office ZIP parser must use the reviewed patched version')
+    verifyOfficeZipParserPolicy(manifest.overrides, office, fflate)
   }
   const runtimeManifest = {
     name: manifest.name,

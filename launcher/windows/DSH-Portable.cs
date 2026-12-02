@@ -78,6 +78,10 @@ namespace DshPortable
         private bool initialShowWithoutActivation;
         private bool operationRunning = true;
         private bool desktopReady;
+        private bool desktopLoadingActive;
+        private bool desktopLoadingShowDetail;
+        private Font desktopLoadingTitleFont;
+        private Font desktopLoadingStatusFont;
         private bool startupTraceActive;
         private bool shutdownRunning;
         private bool restartAfterShutdown;
@@ -400,6 +404,8 @@ namespace DshPortable
                     FitWebViewToClient();
                     ApplyDesktopWindowCorners();
                     ApplyDesktopChrome();
+                    if (desktopLoadingActive && launchPanel.Visible)
+                        ApplyDesktopLoadingLayout(DeviceDpi);
                 }
                 await RunLauncherAsync();
             };
