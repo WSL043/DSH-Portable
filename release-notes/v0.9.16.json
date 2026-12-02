@@ -1,0 +1,39 @@
+{
+  "version": "0.9.16",
+  "zh": {
+    "summary": "修复高缩放启动界面裁字、内置与社区市场路由冲突、整包更新系统代理，并解除新内核 Office ZIP 解析器硬编码限制。",
+    "highlights": [
+      "修复 Windows 200% 等高 DPI 缩放下启动加载与失败界面文字显示不全的问题，并在 DPI 切换时自动重排（#281）。",
+      "检测到社区插件市场（dshmarket / dsh-market）已启用时自动跳过内置市场注入，避免后台路由与版本识别冲突；支持 DSH_PORTABLE_MARKET_MODE 手动切换（#278）。",
+      "Windows 整包更新器在准备当前内核时启用系统代理，并将超时从 4 分钟调整为 30 分钟（#273 / #275）。",
+      "支持通过 DSH_PORTABLE_DATA_ROOT 统一迁移 WebView2 与运行环境缓存目录（#277），并在启动源码缓存中记录首次/末次命中耗时（#274 / #276）。",
+      "将 Office ZIP 解析器安全覆写改为范围规则并校验实际安装的 fflate >= 0.8.3，修复 0.2.3-alpha.3 等新内核的自动构建校验（#279）。",
+      "升级 Linux 启动器依赖 cookie 至 0.18.3（#280）。"
+    ],
+    "upgradeNotes": [
+      "支持从 0.9.15 及更早的 0.9.x 便携版原地更新，并保留现有数据、插件与已选内核。"
+    ],
+    "acknowledgements": [
+      "感谢 @ArtificialAngels 贡献的整包更新代理与超时修复（#275）、启动缓存埋点（#276）与 DSH_PORTABLE_DATA_ROOT 支持（#277）。",
+      "感谢 @it12345-max 排查并反馈内置与社区市场路由冲突（#278），以及 @Ethternet 反馈高 DPI 启动界面文字裁切问题（#281）。"
+    ]
+  },
+  "en": {
+    "summary": "Fixes high-DPI startup text clipping, builtin vs. community market route conflicts, full-updater system proxy support, and Office ZIP override checks for newer cores.",
+    "highlights": [
+      "Scales the Windows startup loading and failure surfaces with effective DPI and text metrics, reflowing on DPI changes to prevent text clipping at 200% scaling (#281).",
+      "Automatically skips injecting the builtin plugin market when community dshmarket/dsh-market is enabled in the profile, and adds DSH_PORTABLE_MARKET_MODE for explicit control (#278).",
+      "Enables the system proxy during Windows full-package core staging and raises the staging timeout from 4 minutes to 30 minutes (#273 / #275).",
+      "Adds DSH_PORTABLE_DATA_ROOT to relocate the WebView2 profile and runtime cache together (#277), and records first/last hit timings in the startup source cache trace (#274 / #276).",
+      "Replaces per-version Office ZIP parser overrides with a range override and enforces installed fflate >= 0.8.3 so newer cores such as 0.2.3-alpha.3 pass qualification (#279).",
+      "Updates the Linux launcher cookie dependency to 0.18.3 (#280)."
+    ],
+    "upgradeNotes": [
+      "Upgrades in place from 0.9.15 and earlier 0.9.x portable packages while preserving user data, plugins, and the selected core."
+    ],
+    "acknowledgements": [
+      "Thanks to @ArtificialAngels for the full-updater proxy/timeout fix (#275), startup cache timing (#276), and DSH_PORTABLE_DATA_ROOT support (#277).",
+      "Thanks to @it12345-max for diagnosing the builtin vs. community market route conflict (#278), and @Ethternet for reporting high-DPI startup clipping (#281)."
+    ]
+  }
+}
