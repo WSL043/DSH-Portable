@@ -95,6 +95,8 @@ test('Portable settings routes default to privacy-safe updates and preserve unre
     updateChannel: 'stable',
     taskNotificationsEnabled: true,
     closeBehavior: 'tray',
+    keepCacheInPortableFolder: false,
+    customUpdateMirror: '',
   })
   assert.deepEqual(getBefore.json().versions, { portable: '', engine: '' })
   assert.deepEqual(getBefore.json().notificationAvailability, { status: 'disabled-system' })

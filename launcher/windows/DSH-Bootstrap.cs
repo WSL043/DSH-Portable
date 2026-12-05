@@ -124,6 +124,30 @@ namespace DshPortableBootstrap
             return list.ToArray();
         }
 
+        internal static string ReadCustomMirrorFromSettings(string stateRoot)
+        {
+            if (String.IsNullOrWhiteSpace(stateRoot)) return String.Empty;
+            try
+            {
+                string settingsPath = Path.Combine(stateRoot, "data", "launcher-settings.json");
+                if (!File.Exists(settingsPath)) return String.Empty;
+                string content = File.ReadAllText(settingsPath, Encoding.UTF8);
+                Match match = Regex.Match(content, "\"customUpdateMirror\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.CultureInvariant);
+                if (!match.Success) return String.Empty;
+                string candidate = match.Groups[1].Value.Trim();
+                Uri parsed;
+                if (!Uri.TryCreate(candidate, UriKind.Absolute, out parsed)) return String.Empty;
+                if (parsed.Scheme != Uri.UriSchemeHttps || !String.IsNullOrEmpty(parsed.UserInfo)
+                    || !String.IsNullOrEmpty(parsed.Query) || !String.IsNullOrEmpty(parsed.Fragment)) return String.Empty;
+                string normalized = parsed.AbsoluteUri;
+                return normalized.EndsWith("/") ? normalized : normalized + "/";
+            }
+            catch
+            {
+                return String.Empty;
+            }
+        }
+
         internal static System.Collections.Generic.List<string> RoutesFor(string url)
         {
             System.Collections.Generic.List<string> routes = new System.Collections.Generic.List<string>();
@@ -1651,12 +1675,22 @@ namespace DshPortableBootstrap
             throw unreachable;
         }
 
-        // GitHub first, then the mirrors. Whatever route delivers the archive, its SHA-256 from the verified manifest decides.
+        // Custom mirror first when explicitly configured by the user, otherwise GitHub first then fallback mirrors.
+        // Whatever route delivers the archive, its SHA-256 from the verified manifest decides.
         private async Task DownloadFileAsync(string url, string destination, long expectedBytes, CancellationToken cancellationToken)
         {
             System.Collections.Generic.List<string> routes = new System.Collections.Generic.List<string>();
+            string customMirror = UpdateMirrors.ReadCustomMirrorFromSettings(options.Destination);
+            if (!String.IsNullOrEmpty(customMirror) && !String.IsNullOrEmpty(url)
+                && url.StartsWith("https://github.com/WSL043/DSH-Portable", StringComparison.Ordinal))
+            {
+                routes.Add(customMirror + url);
+            }
             routes.Add(url);
-            routes.AddRange(UpdateMirrors.RoutesFor(url));
+            foreach (string fallback in UpdateMirrors.RoutesFor(url))
+            {
+                if (!routes.Contains(fallback)) routes.Add(fallback);
+            }
             for (int index = 0; index < routes.Count; index++)
             {
                 try

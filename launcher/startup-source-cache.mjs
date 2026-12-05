@@ -124,6 +124,12 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
           if (!fromPack) loaded.add(filename)
           return { format, source: payload.toString('utf8', range.offset, range.end), shortCircuit: true }
         }
+        if (/(?:^|[\\/])dsh-home[\\/]profiles[\\/]/.test(filename)) {
+          const profileAt = Math.round(performance.now() - started)
+          if (result.firstProfileModuleMs === undefined) result.firstProfileModuleMs = profileAt
+          result.lastProfileModuleMs = profileAt
+          result.profileModuleMisses = (result.profileModuleMisses || 0) + 1
+        }
       }
       return nextLoad(url, context)
     } })

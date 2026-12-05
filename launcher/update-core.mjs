@@ -268,13 +268,17 @@ function validateRemoteUrl(value, allowHttp) {
   throw new Error(`Update URL must use HTTPS: ${url}`)
 }
 
-// GitHub first, then the mirror routes. The archive digest in the verified manifest decides what is accepted.
-export function withMirrorRoutes(urls, mirrors) {
-  const routes = [...(urls ?? [])]
-  for (const url of urls ?? []) {
-    for (const mirror of mirrorUrls(url, mirrors)) if (!routes.includes(mirror)) routes.push(mirror)
+// GitHub first by default, then mirror routes. When a custom mirror is explicitly configured, try it first
+// and fall back to GitHub and default mirrors. The verified manifest digest always decides what is accepted.
+export function withMirrorRoutes(urls, mirrors, { preferMirrors = false } = {}) {
+  const originUrls = [...(urls ?? [])]
+  const mirrorList = []
+  for (const url of originUrls) {
+    for (const mirror of mirrorUrls(url, mirrors)) {
+      if (!originUrls.includes(mirror) && !mirrorList.includes(mirror)) mirrorList.push(mirror)
+    }
   }
-  return routes
+  return preferMirrors ? [...mirrorList, ...originUrls] : [...originUrls, ...mirrorList]
 }
 
 export async function downloadVerifiedComponent({

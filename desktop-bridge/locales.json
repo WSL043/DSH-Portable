@@ -482,7 +482,14 @@
       "Check DeepSeek Harness Updates": "Check DeepSeek Harness Updates",
       "Quit": "Quit",
       "The update could not be installed. The current version will start instead.": "The update could not be installed. The current version will start instead."
-    }
+    },
+    "keepCacheInPortableFolder": "Keep runtime and browser cache in the portable folder",
+    "keepCacheInPortableFolderHint": "Avoids writing WebView2 and runtime cache to AppData (takes effect after restart).",
+    "customUpdateMirror": "Custom download mirror (optional)",
+    "customUpdateMirrorHint": "HTTPS GitHub proxy prefix tried first when downloading updates. Leave blank to use defaults.",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "Save",
+    "customUpdateMirrorSaved": "Download mirror saved."
   },
   "zh": {
     "title": "桌面与数据",
@@ -967,7 +974,14 @@
       "Check DeepSeek Harness Updates": "检查 DeepSeek Harness 更新",
       "Quit": "退出",
       "The update could not be installed. The current version will start instead.": "更新未能安装，已继续启动当前版本。"
-    }
+    },
+    "keepCacheInPortableFolder": "将运行与浏览器缓存保存在便携目录内",
+    "keepCacheInPortableFolderHint": "避免向 C 盘用户目录写入 WebView2 与运行环境缓存（重启后生效）。",
+    "customUpdateMirror": "自定义下载镜像 / 加速站（可选）",
+    "customUpdateMirrorHint": "填写 HTTPS GitHub 加速前缀后优先走该地址下载更新；留空则恢复默认策略。",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "保存",
+    "customUpdateMirrorSaved": "下载镜像设置已保存。"
   },
   "ja": {
     "native": {
@@ -1452,7 +1466,14 @@
     "dataImportFiles": "ファイル一覧",
     "dataImportMoreFiles": "ほか {0} ファイル",
     "dataImportRestart": "再起動して読み込む",
-    "dataImporting": "再起動して読み込み中…"
+    "dataImporting": "再起動して読み込み中…",
+    "keepCacheInPortableFolder": "ランタイムとブラウザのキャッシュをポータブルフォルダに保存",
+    "keepCacheInPortableFolderHint": "WebView2 とランタイムキャッシュを AppData へ書き込まないようにします（再起動後に有効）。",
+    "customUpdateMirror": "カスタムダウンロードミラー（任意）",
+    "customUpdateMirrorHint": "更新ダウンロード時に優先する HTTPS GitHub プロキシ接頭辞。空欄で既定に戻ります。",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "保存",
+    "customUpdateMirrorSaved": "ダウンロードミラーを保存しました。"
   },
   "es": {
     "native": {
@@ -1937,7 +1958,14 @@
     "dataImportFiles": "Archivos",
     "dataImportMoreFiles": "{0} archivo(s) más",
     "dataImportRestart": "Reiniciar e importar",
-    "dataImporting": "Reiniciando para importar…"
+    "dataImporting": "Reiniciando para importar…",
+    "keepCacheInPortableFolder": "Guardar caché de ejecución y navegador en la carpeta portátil",
+    "keepCacheInPortableFolderHint": "Evita escribir caché de WebView2 y ejecución en AppData (requiere reiniciar).",
+    "customUpdateMirror": "Espejo de descarga personalizado (opcional)",
+    "customUpdateMirrorHint": "Prefijo proxy HTTPS de GitHub usado primero al descargar actualizaciones. Vacío usa el valor predeterminado.",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "Guardar",
+    "customUpdateMirrorSaved": "Espejo de descarga guardado."
   },
   "fr": {
     "native": {
@@ -2422,7 +2450,14 @@
     "dataImportFiles": "Fichiers",
     "dataImportMoreFiles": "{0} fichier(s) supplémentaire(s)",
     "dataImportRestart": "Redémarrer et importer",
-    "dataImporting": "Redémarrage de l'importation…"
+    "dataImporting": "Redémarrage de l'importation…",
+    "keepCacheInPortableFolder": "Conserver le cache d’exécution et du navigateur dans le dossier portable",
+    "keepCacheInPortableFolderHint": "Évite d’écrire les caches WebView2 et d’exécution dans AppData (actif après redémarrage).",
+    "customUpdateMirror": "Miroir de téléchargement personnalisé (facultatif)",
+    "customUpdateMirrorHint": "Préfixe proxy GitHub HTTPS essayé en priorité lors des mises à jour. Laisser vide pour les valeurs par défaut.",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "Enregistrer",
+    "customUpdateMirrorSaved": "Miroir de téléchargement enregistré."
   },
   "de": {
     "native": {
@@ -2907,7 +2942,14 @@
     "dataImportFiles": "Dateien",
     "dataImportMoreFiles": "{0} weitere Datei(en)",
     "dataImportRestart": "Neu starten und importieren",
-    "dataImporting": "Import wird neu gestartet..."
+    "dataImporting": "Import wird neu gestartet...",
+    "keepCacheInPortableFolder": "Laufzeit- und Browser-Cache im portablen Ordner speichern",
+    "keepCacheInPortableFolderHint": "Vermeidet das Schreiben von WebView2- und Laufzeit-Cache nach AppData (wirkt nach Neustart).",
+    "customUpdateMirror": "Benutzerdefinierter Download-Mirror (optional)",
+    "customUpdateMirrorHint": "HTTPS-GitHub-Proxy-Präfix, der bei Updates zuerst versucht wird. Leer lassen für Standard.",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "Speichern",
+    "customUpdateMirrorSaved": "Download-Mirror gespeichert."
   },
   "ru": {
     "native": {
@@ -3392,7 +3434,14 @@
     "dataImportFiles": "Файлы",
     "dataImportMoreFiles": "ещё {0} файл(ов)",
     "dataImportRestart": "Перезагрузить и импортировать",
-    "dataImporting": "Перезапуск импорта…"
+    "dataImporting": "Перезапуск импорта…",
+    "keepCacheInPortableFolder": "Хранить кэш среды и браузера в портативной папке",
+    "keepCacheInPortableFolderHint": "Не записывает кэш WebView2 и среды выполнения в AppData (вступит в силу после перезапуска).",
+    "customUpdateMirror": "Собственное зеркало загрузки (необязательно)",
+    "customUpdateMirrorHint": "HTTPS-префикс GitHub-прокси, используемый первым при обновлении. Оставьте пустым для настроек по умолчанию.",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "Сохранить",
+    "customUpdateMirrorSaved": "Зеркало загрузки сохранено."
   },
   "pt": {
     "native": {
@@ -3877,6 +3926,13 @@
     "dataImportFiles": "Arquivos",
     "dataImportMoreFiles": "{0} mais arquivos",
     "dataImportRestart": "Reinicie e importe",
-    "dataImporting": "Reiniciando a importação…"
+    "dataImporting": "Reiniciando a importação…",
+    "keepCacheInPortableFolder": "Manter cache de execução e navegador na pasta portátil",
+    "keepCacheInPortableFolderHint": "Evita gravar cache do WebView2 e de execução em AppData (aplica após reiniciar).",
+    "customUpdateMirror": "Espelho de download personalizado (opcional)",
+    "customUpdateMirrorHint": "Prefixo proxy HTTPS do GitHub usado primeiro ao baixar atualizações. Deixe vazio para o padrão.",
+    "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+    "saveMirror": "Salvar",
+    "customUpdateMirrorSaved": "Espelho de download salvo."
   }
 }

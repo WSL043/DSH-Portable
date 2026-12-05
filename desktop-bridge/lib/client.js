@@ -149,7 +149,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "Files",
         "dataImportMoreFiles": "{0} more file(s)",
         "dataImportRestart": "Restart and import",
-        "dataImporting": "Restarting to import…"
+        "dataImporting": "Restarting to import…",
+        "keepCacheInPortableFolder": "Keep runtime and browser cache in the portable folder",
+        "keepCacheInPortableFolderHint": "Avoids writing WebView2 and runtime cache to AppData (takes effect after restart).",
+        "customUpdateMirror": "Custom download mirror (optional)",
+        "customUpdateMirrorHint": "HTTPS GitHub proxy prefix tried first when downloading updates. Leave blank to use defaults.",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "Save",
+        "customUpdateMirrorSaved": "Download mirror saved."
       },
       "zh": {
         "title": "桌面与数据",
@@ -294,7 +301,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "文件明细",
         "dataImportMoreFiles": "另有 {0} 个文件",
         "dataImportRestart": "重启并导入",
-        "dataImporting": "正在重启并导入…"
+        "dataImporting": "正在重启并导入…",
+        "keepCacheInPortableFolder": "将运行与浏览器缓存保存在便携目录内",
+        "keepCacheInPortableFolderHint": "避免向 C 盘用户目录写入 WebView2 与运行环境缓存（重启后生效）。",
+        "customUpdateMirror": "自定义下载镜像 / 加速站（可选）",
+        "customUpdateMirrorHint": "填写 HTTPS GitHub 加速前缀后优先走该地址下载更新；留空则恢复默认策略。",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "保存",
+        "customUpdateMirrorSaved": "下载镜像设置已保存。"
       },
       "ja": {
         "title": "画面とデータ",
@@ -439,7 +453,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "ファイル一覧",
         "dataImportMoreFiles": "ほか {0} ファイル",
         "dataImportRestart": "再起動して読み込む",
-        "dataImporting": "再起動して読み込み中…"
+        "dataImporting": "再起動して読み込み中…",
+        "keepCacheInPortableFolder": "ランタイムとブラウザのキャッシュをポータブルフォルダに保存",
+        "keepCacheInPortableFolderHint": "WebView2 とランタイムキャッシュを AppData へ書き込まないようにします（再起動後に有効）。",
+        "customUpdateMirror": "カスタムダウンロードミラー（任意）",
+        "customUpdateMirrorHint": "更新ダウンロード時に優先する HTTPS GitHub プロキシ接頭辞。空欄で既定に戻ります。",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "保存",
+        "customUpdateMirrorSaved": "ダウンロードミラーを保存しました。"
       },
       "es": {
         "title": "Escritorio y datos",
@@ -584,7 +605,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "Archivos",
         "dataImportMoreFiles": "{0} archivo(s) más",
         "dataImportRestart": "Reiniciar e importar",
-        "dataImporting": "Reiniciando para importar…"
+        "dataImporting": "Reiniciando para importar…",
+        "keepCacheInPortableFolder": "Guardar caché de ejecución y navegador en la carpeta portátil",
+        "keepCacheInPortableFolderHint": "Evita escribir caché de WebView2 y ejecución en AppData (requiere reiniciar).",
+        "customUpdateMirror": "Espejo de descarga personalizado (opcional)",
+        "customUpdateMirrorHint": "Prefijo proxy HTTPS de GitHub usado primero al descargar actualizaciones. Vacío usa el valor predeterminado.",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "Guardar",
+        "customUpdateMirrorSaved": "Espejo de descarga guardado."
       },
       "fr": {
         "title": "Bureau et données",
@@ -729,7 +757,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "Fichiers",
         "dataImportMoreFiles": "{0} fichier(s) supplémentaire(s)",
         "dataImportRestart": "Redémarrer et importer",
-        "dataImporting": "Redémarrage de l'importation…"
+        "dataImporting": "Redémarrage de l'importation…",
+        "keepCacheInPortableFolder": "Conserver le cache d’exécution et du navigateur dans le dossier portable",
+        "keepCacheInPortableFolderHint": "Évite d’écrire les caches WebView2 et d’exécution dans AppData (actif après redémarrage).",
+        "customUpdateMirror": "Miroir de téléchargement personnalisé (facultatif)",
+        "customUpdateMirrorHint": "Préfixe proxy GitHub HTTPS essayé en priorité lors des mises à jour. Laisser vide pour les valeurs par défaut.",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "Enregistrer",
+        "customUpdateMirrorSaved": "Miroir de téléchargement enregistré."
       },
       "de": {
         "title": "Desktop und Daten",
@@ -874,7 +909,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "Dateien",
         "dataImportMoreFiles": "{0} weitere Datei(en)",
         "dataImportRestart": "Neu starten und importieren",
-        "dataImporting": "Import wird neu gestartet..."
+        "dataImporting": "Import wird neu gestartet...",
+        "keepCacheInPortableFolder": "Laufzeit- und Browser-Cache im portablen Ordner speichern",
+        "keepCacheInPortableFolderHint": "Vermeidet das Schreiben von WebView2- und Laufzeit-Cache nach AppData (wirkt nach Neustart).",
+        "customUpdateMirror": "Benutzerdefinierter Download-Mirror (optional)",
+        "customUpdateMirrorHint": "HTTPS-GitHub-Proxy-Präfix, der bei Updates zuerst versucht wird. Leer lassen für Standard.",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "Speichern",
+        "customUpdateMirrorSaved": "Download-Mirror gespeichert."
       },
       "ru": {
         "title": "Рабочий стол и данные",
@@ -1019,7 +1061,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "Файлы",
         "dataImportMoreFiles": "ещё {0} файл(ов)",
         "dataImportRestart": "Перезагрузить и импортировать",
-        "dataImporting": "Перезапуск импорта…"
+        "dataImporting": "Перезапуск импорта…",
+        "keepCacheInPortableFolder": "Хранить кэш среды и браузера в портативной папке",
+        "keepCacheInPortableFolderHint": "Не записывает кэш WebView2 и среды выполнения в AppData (вступит в силу после перезапуска).",
+        "customUpdateMirror": "Собственное зеркало загрузки (необязательно)",
+        "customUpdateMirrorHint": "HTTPS-префикс GitHub-прокси, используемый первым при обновлении. Оставьте пустым для настроек по умолчанию.",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "Сохранить",
+        "customUpdateMirrorSaved": "Зеркало загрузки сохранено."
       },
       "pt": {
         "title": "Área de trabalho e dados",
@@ -1164,7 +1213,14 @@ window.__ModuleLoader__.load({
         "dataImportFiles": "Arquivos",
         "dataImportMoreFiles": "{0} mais arquivos",
         "dataImportRestart": "Reinicie e importe",
-        "dataImporting": "Reiniciando a importação…"
+        "dataImporting": "Reiniciando a importação…",
+        "keepCacheInPortableFolder": "Manter cache de execução e navegador na pasta portátil",
+        "keepCacheInPortableFolderHint": "Evita gravar cache do WebView2 e de execução em AppData (aplica após reiniciar).",
+        "customUpdateMirror": "Espelho de download personalizado (opcional)",
+        "customUpdateMirrorHint": "Prefixo proxy HTTPS do GitHub usado primeiro ao baixar atualizações. Deixe vazio para o padrão.",
+        "customUpdateMirrorPlaceholder": "https://your-mirror.example/",
+        "saveMirror": "Salvar",
+        "customUpdateMirrorSaved": "Espelho de download salvo."
       }
     }
 
@@ -1501,6 +1557,7 @@ window.__ModuleLoader__.load({
       const [dataDialog, setDataDialog] = useState('')
       const [environmentDialog, setEnvironmentDialog] = useState(false)
       const [environmentName, setEnvironmentName] = useState('')
+      const [mirrorDraft, setMirrorDraft] = useState('')
       const [settingsSaving, setSettingsSaving] = useState(false)
       const environmentsSupported = nativeHostTransport()?.capabilities.openEnvironment === true
       const statusRefs = React.useRef({})
@@ -1528,6 +1585,7 @@ window.__ModuleLoader__.load({
             const confirmedSettings = body.settings && { ...body.settings, updateChannel: 'stable' }
             confirmedSettingsRef.current = confirmedSettings
             setSettings(confirmedSettings)
+            setMirrorDraft(confirmedSettings?.customUpdateMirror || '')
             const channel = 'stable'
             persistedChannelRef.current = channel
             setPersistedChannel(channel)
@@ -1612,7 +1670,7 @@ window.__ModuleLoader__.load({
         return () => { active = false }
       }, [persistedChannel, catalogRevision])
 
-      const update = patch => {
+      const update = (patch, statusScope = 'portable', successMessage = '') => {
         const hasChannel = Object.hasOwn(patch, 'updateChannel')
         const sequence = ++settingsSaveSequenceRef.current
         settingsSavingRef.current = true
@@ -1641,6 +1699,8 @@ window.__ModuleLoader__.load({
             setPersistedChannel(confirmedChannel)
             setSelectedChannel(confirmedChannel)
             setSettings(confirmedSettings)
+            if (Object.hasOwn(patch, 'customUpdateMirror')) setMirrorDraft(confirmedSettings.customUpdateMirror || '')
+            if (successMessage) setStatus(statusScope, successMessage)
             if (channelNeedsRefresh) setCatalogRevision(current => current + 1)
             catalogInvalidatedRef.current = false
             postToNativeHost({ type: 'dsh-portable/preferences', schemaVersion: 1, ...confirmedSettings }, 'preferences')
@@ -1978,7 +2038,26 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'grid', gap: 4, marginTop: 8 } },
             engineUnavailable.map((item, index) => h('div', {
               key: `${item.version}-${index}`, style: styles.status, role: 'status',
-            }, unavailableMessage(item)))))))
+            }, unavailableMessage(item)))))),
+        h('div', { style: styles.item },
+          h('div', { style: styles.text },
+            h('div', { style: styles.label }, t('customUpdateMirror')),
+            h('div', { style: styles.hint }, t('customUpdateMirrorHint')),
+            inlineStatus('mirror')),
+          h('div', { style: styles.rowActions },
+            h('input', {
+              type: 'url',
+              value: mirrorDraft,
+              placeholder: t('customUpdateMirrorPlaceholder'),
+              'aria-label': t('customUpdateMirror'),
+              disabled: Boolean(busy) || settingsSaving,
+              onChange: event => setMirrorDraft(event.target.value),
+              style: { minWidth: 220, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border, #d0d7de)', background: 'transparent', color: 'inherit', fontSize: 12 },
+            }),
+            h(primitives.Button, {
+              size: 'sm', variant: 'outline', disabled: Boolean(busy) || settingsSaving,
+              onClick: () => update({ customUpdateMirror: mirrorDraft }, 'mirror', t('customUpdateMirrorSaved')),
+            }, t('saveMirror')))))
       if (page === 'updates') return h('div', { style: styles.group },
         h('div', { style: styles.pageTitle }, t('updates')),
         inlineStatus('portable'), updatesSection,
@@ -2002,7 +2081,9 @@ window.__ModuleLoader__.load({
             h(primitives.Button, { size: 'sm', variant: 'outline', disabled: Boolean(busy), onClick: () => setEnvironmentDialog(true) }, t('newEnvironment'))))))
       const desktopSection = h('section', { style: styles.section, 'aria-label': t('desktop') },
         h('div', { style: styles.sectionHeading }, t('desktop')),
-        h('div', { className: 'dshPortableCard' }, booleanRow('taskNotificationsEnabled', t('notifications'), notificationAvailability === 'disabled-system' ? t('notificationsSystemDisabled') : t('notificationsHint')),
+        h('div', { className: 'dshPortableCard' },
+          booleanRow('taskNotificationsEnabled', t('notifications'), notificationAvailability === 'disabled-system' ? t('notificationsSystemDisabled') : t('notificationsHint')),
+          booleanRow('keepCacheInPortableFolder', t('keepCacheInPortableFolder'), t('keepCacheInPortableFolderHint')),
         h('div', { style: styles.item },
           h('div', { style: styles.text }, h('div', { style: styles.label }, t('close'))),
           h(PortableSelector, {

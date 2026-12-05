@@ -204,7 +204,8 @@
       "DSH_PORTABLE_RESTART_UNCONFIRMED",
       "DSH_PORTABLE_ROOT",
       "DSH_PORTABLE_RUNTIME_ROOT",
-      "DSH_PORTABLE_STATE_ROOT"
+      "DSH_PORTABLE_STATE_ROOT",
+      "DSH_PORTABLE_UPDATE_MIRRORS"
     ],
     "bridge": [
       "dsh-portable/action",

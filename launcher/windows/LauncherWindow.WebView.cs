@@ -588,17 +588,37 @@ namespace DshPortable
                 : Path.Combine(portableWebView, "environments", environmentId);
         }
 
-        // DSH_PORTABLE_DATA_ROOT lets a portable folder keep its WebView2 profile on the same drive
-        // as the rest of its data instead of the default per-user local data folder. Relative values
-        // are rejected so a stray working directory can never decide where the profile is written.
-        private static string ResolvePortableDataRoot()
+        // DSH_PORTABLE_DATA_ROOT or keepCacheInPortableFolder lets a portable folder keep its WebView2
+        // profile on the same drive as the rest of its data instead of the default per-user local data
+        // folder. Relative values are rejected so a stray working directory can never decide where it writes.
+        private string ResolvePortableDataRoot()
         {
             string configured = Environment.GetEnvironmentVariable("DSH_PORTABLE_DATA_ROOT");
-            if (String.IsNullOrWhiteSpace(configured))
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DSH-Portable");
-            if (!Path.IsPathRooted(configured))
-                throw new InvalidOperationException("DSH_PORTABLE_DATA_ROOT must be an absolute path.");
-            return Path.GetFullPath(configured).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!String.IsNullOrWhiteSpace(configured))
+            {
+                if (!Path.IsPathRooted(configured))
+                    throw new InvalidOperationException("DSH_PORTABLE_DATA_ROOT must be an absolute path.");
+                return Path.GetFullPath(configured).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            if (IsPortableFolderCacheEnabled())
+                return Path.Combine(Path.GetFullPath(stateRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "data", "cache");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DSH-Portable");
+        }
+
+        private bool IsPortableFolderCacheEnabled()
+        {
+            try
+            {
+                if (File.Exists(Path.Combine(root, "portable-cache.flag"))) return true;
+                string settingsPath = Path.Combine(stateRoot, "data", "launcher-settings.json");
+                if (!File.Exists(settingsPath)) return false;
+                Dictionary<string, object> settings = json.DeserializeObject(File.ReadAllText(settingsPath, Encoding.UTF8)) as Dictionary<string, object>;
+                return settings != null && settings.ContainsKey("keepCacheInPortableFolder") && settings["keepCacheInPortableFolder"] is bool && (bool)settings["keepCacheInPortableFolder"];
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private string ResolveLauncherLogDirectory()

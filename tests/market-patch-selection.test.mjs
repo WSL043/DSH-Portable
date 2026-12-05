@@ -68,3 +68,21 @@ test('auto mode yields builtin plugin market when community dshmarket is install
     assert.equal(explicit.reason, `explicit-${mode}`)
   }
 })
+
+test('older cores without static cordis.desktop-only.patch.yml generate an isolated desktop-only overlay when community market is present', async (t) => {
+  const { layout, profileDir, desktopOnlyPatch } = await makeFixture(t)
+  await rm(desktopOnlyPatch, { force: true })
+  // Detect community market via node_modules even if package.json lacks it
+  const installedMarketDir = path.join(profileDir, 'node_modules', 'dshmarket')
+  await mkdir(installedMarketDir, { recursive: true })
+  await writeFile(path.join(installedMarketDir, 'package.json'), JSON.stringify({ name: 'dshmarket', version: '1.85.0' }))
+  const resolved = resolveDesktopBridgePatch(layout, { profile: 'web', env: {} })
+  assert.equal(resolved.marketDisabled, true)
+  assert.equal(resolved.reason, 'community-market-detected')
+  assert.equal(resolved.communityMarket, 'dshmarket')
+  assert.equal(resolved.patch, path.join(path.dirname(layout.processState), 'cordis.desktop-only.patch.yml'))
+  const generatedText = await readFile(resolved.patch, 'utf8')
+  assert.match(generatedText, /dsh-portable-desktop-bridge/)
+  assert.match(generatedText, /workspace-controller/)
+  assert.doesNotMatch(generatedText, /dsh-portable-plugin-market/)
+})

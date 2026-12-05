@@ -39,6 +39,20 @@ async function readJson(request) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
 }
 
+function normalizeCustomUpdateMirror(value) {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed) return ''
+  let parsed
+  try { parsed = new URL(trimmed) } catch {
+    throw new Error('Custom update mirror must be a valid HTTPS URL.')
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Custom update mirror must be an HTTPS URL without credentials or query parameters.')
+  }
+  if (/\s/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace.')
+  return parsed.href.endsWith('/') ? parsed.href : `${parsed.href}/`
+}
+
 function readSettings(filename) {
   let source = {}
   try { source = JSON.parse(readFileSync(filename, 'utf8')) } catch {}
@@ -49,6 +63,8 @@ function readSettings(filename) {
   const engineUpdateCheckEnabled = typeof source.engineUpdateCheckEnabled === 'boolean'
     ? source.engineUpdateCheckEnabled
     : legacyUpdateCheck
+  let customUpdateMirror = ''
+  try { customUpdateMirror = normalizeCustomUpdateMirror(source.customUpdateMirror) } catch {}
   return {
     ...source,
     schemaVersion: 2,
@@ -58,6 +74,8 @@ function readSettings(filename) {
     updateChannel: 'stable',
     taskNotificationsEnabled: source.taskNotificationsEnabled !== false,
     closeBehavior: source.closeBehavior === 'exit' ? 'exit' : 'tray',
+    keepCacheInPortableFolder: source.keepCacheInPortableFolder === true,
+    customUpdateMirror,
   }
 }
 
@@ -75,9 +93,14 @@ function writeSettings(filename, settings) {
 
 async function defaultRunCli(root, baseStateRoot, environmentId, args) {
   const forwarded = environmentId === 'default' ? args : [...args, '--environment', environmentId]
+  const settings = readSettings(path.join(baseStateRoot, 'data', 'launcher-settings.json'))
+  const childEnv = { ...process.env, DSH_PORTABLE_STATE_ROOT: baseStateRoot }
+  if (settings.customUpdateMirror && !childEnv.DSH_PORTABLE_UPDATE_MIRRORS) {
+    childEnv.DSH_PORTABLE_UPDATE_MIRRORS = settings.customUpdateMirror
+  }
   const { stdout = '' } = await execFileAsync(process.execPath, [path.join(root, 'launcher', 'runtime-entry.mjs'), 'portable-cli.mjs', ...forwarded], {
     cwd: root,
-    env: { ...process.env, DSH_PORTABLE_STATE_ROOT: baseStateRoot },
+    env: childEnv,
     encoding: 'utf8',
     windowsHide: true,
     timeout: 30000,
@@ -243,6 +266,8 @@ export function mountPortableRoutes(webServer, options = {}) {
       current.updateCheckEnabled = current.productUpdateCheckEnabled
       if (typeof body.taskNotificationsEnabled === 'boolean') current.taskNotificationsEnabled = body.taskNotificationsEnabled
       if (body.closeBehavior === 'tray' || body.closeBehavior === 'exit') current.closeBehavior = body.closeBehavior
+      if (typeof body.keepCacheInPortableFolder === 'boolean') current.keepCacheInPortableFolder = body.keepCacheInPortableFolder
+      if (Object.hasOwn(body, 'customUpdateMirror')) current.customUpdateMirror = normalizeCustomUpdateMirror(body.customUpdateMirror)
       writeSettings(settingsFile, current)
       sendJson(response, 200, { settings: current })
     } catch (error) { sendJson(response, 400, { error: String(error?.message || error) }) }

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, linkSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -30,7 +30,20 @@ function safeRelativePath(value) {
   return normalized
 }
 
-export function runtimeCacheParent(env = process.env) {
+function portableFolderCacheEnabled(portableRoot) {
+  if (!portableRoot) return false
+  try {
+    if (existsSync(path.join(portableRoot, 'portable-cache.flag'))) return true
+    const settingsPath = path.join(portableRoot, 'data', 'launcher-settings.json')
+    if (!existsSync(settingsPath)) return false
+    const parsed = JSON.parse(readFileSync(settingsPath, 'utf8'))
+    return parsed?.keepCacheInPortableFolder === true
+  } catch {
+    return false
+  }
+}
+
+export function runtimeCacheParent(env = process.env, portableRoot = null) {
   if (env.DSH_PORTABLE_RUNTIME_CACHE) return path.resolve(env.DSH_PORTABLE_RUNTIME_CACHE)
   // One root for every portable cache keeps a portable folder self-contained; the specific
   // DSH_PORTABLE_RUNTIME_CACHE override still wins.
@@ -40,6 +53,9 @@ export function runtimeCacheParent(env = process.env) {
       throw new Error('DSH_PORTABLE_DATA_ROOT must be an absolute path.')
     }
     return path.join(path.resolve(configuredDataRoot), 'runtime-cache')
+  }
+  if (portableRoot && portableFolderCacheEnabled(portableRoot)) {
+    return path.join(path.resolve(portableRoot), 'data', 'cache', 'runtime-cache')
   }
   const local = env.LOCALAPPDATA || (process.platform === 'win32'
     ? path.join(os.homedir(), 'AppData', 'Local')
@@ -61,7 +77,7 @@ export function capsulePaths(root, env = process.env) {
   if (!existsSync(manifestFile)) {
     return { mode: 'expanded', portableRoot, runtimeRoot: portableRoot, manifestFile }
   }
-  return { mode: 'capsule', portableRoot, manifestFile, cacheParent: runtimeCacheParent(env) }
+  return { mode: 'capsule', portableRoot, manifestFile, cacheParent: runtimeCacheParent(env, portableRoot) }
 }
 
 /**
