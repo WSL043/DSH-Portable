@@ -1,0 +1,41 @@
+{
+  "version": "0.9.17",
+  "zh": {
+    "summary": "新增便携目录缓存开关、自定义更新镜像优先路由与离线同契约保核升级，修复旧版内核上的社区市场冲突与更新器高 DPI 排版，并补齐依赖安全更新。",
+    "highlights": [
+      "新增「在便携目录中保存缓存」开关，开启后可将运行环境与 WebView2 缓存统一留在便携目录下，并在手动清理存储时顺带安全回收 C 盘未持锁的旧缓存（#285）。",
+      "支持在设置中配置自定义更新镜像地址（HTTPS），下载更新元数据和安装包时优先尝试自定义镜像，失败自动回退官方源与默认镜像（#284）。",
+      "改进离线整包升级：当新旧便携包同属一个外壳契约且 Node 版本一致时，自动保留当前已安装的 DSH 内核，不再误报内核不匹配（#284）。",
+      "扩大社区插件市场（dshmarket / dsh-market）检测范围，并在未自带 desktop-only 补丁的旧版内核上动态生成覆写，彻底避免内置与社区市场冲突（#285）；同步瘦身市场索引（awesome-index.json）。",
+      "修复 Windows 整包更新器与启动失败界面在高 DPI 缩放下的排版裁切，并消除失败界面重复逻辑与 GDI 字体句柄泄漏。",
+      "补充启动源码缓存对 profile 模块首次/末次命中与未命中的埋点统计（#274），并升级 cross-spawn（7.1.2）与 ws（8.23.1）安全依赖（#282 / #283）。"
+    ],
+    "upgradeNotes": [
+      "支持从 0.9.16 及更早的 0.9.x 便携版原地更新，并保留现有数据、插件与已选内核。"
+    ],
+    "acknowledgements": [
+      "感谢 @a4you2163 反馈便携缓存目录、社区市场兼容与索引体积问题（#285）。",
+      "感谢 @Ethternet 提出自定义更新镜像与离线同契约保核升级建议（#284）。",
+      "感谢 @ArtificialAngels 持续协助完善启动缓存观测埋点（#274）。"
+    ]
+  },
+  "en": {
+    "summary": "Adds portable-folder cache storage, custom update mirror routing, and offline same-contract core preservation, fixes community market conflicts on older cores and updater high-DPI layout, and bundles security dependency updates.",
+    "highlights": [
+      "Adds a 'Keep cache inside portable folder' setting to store runtime and WebView2 caches under the portable directory, and safely reclaims unleased legacy system-drive caches during manual storage cleanup (#285).",
+      "Adds a custom HTTPS update mirror setting that routes update metadata and package downloads through the user-configured mirror first, falling back to GitHub and default mirrors (#284).",
+      "Preserves the currently installed DSH core during offline full-package upgrades whenever the target package shares the same shell contract and Node version (#284).",
+      "Expands community plugin market (dshmarket / dsh-market) detection and dynamically generates a desktop-only patch on older cores that lack the static file (#285), alongside a leaner awesome-index.json feed.",
+      "Makes the Windows full-package updater and host failure surface DPI-aware to prevent high-DPI clipping, while deduplicating failure UI code and fixing GDI font handle leaks.",
+      "Adds profile-module hit/miss instrumentation to the startup source cache (#274) and updates cross-spawn (7.1.2) and ws (8.23.1) security dependencies (#282 / #283)."
+    ],
+    "upgradeNotes": [
+      "Upgrades in place from 0.9.16 and earlier 0.9.x portable packages while preserving user data, plugins, and the selected core."
+    ],
+    "acknowledgements": [
+      "Thanks to @a4you2163 for reporting portable cache relocation, community market compatibility on older cores, and index size feedback (#285).",
+      "Thanks to @Ethternet for suggesting custom update mirrors and offline same-contract core preservation (#284).",
+      "Thanks to @ArtificialAngels for helping refine startup source-cache instrumentation (#274)."
+    ]
+  }
+}
