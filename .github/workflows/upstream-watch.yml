@@ -3,6 +3,10 @@ name: Dependency intake
 on:
   repository_dispatch:
     types: [dependency-released]
+  schedule:
+    # GitHub cannot subscribe to release events from repositories we do not
+    # control. Polling only opens a verified intake PR; it never publishes.
+    - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
       source:
