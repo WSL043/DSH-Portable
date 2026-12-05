@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { cleanRetainedStorage } from '../launcher/storage-maintenance.mjs'
+import { acquireRuntimeLease } from '../launcher/runtime-capsule.mjs'
 
 test('manual cleanup uses the official writer lock and retains dependency and backup data', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'portable-manual-clean-'))
@@ -49,4 +50,51 @@ test('partial cleanup keeps real progress, sanitizes errors and still attempts i
   assert.equal(result.limited, true)
   assert.deepEqual(result.failures, [{ component: 'runtime', code: 'EACCES' }])
   assert.doesNotMatch(JSON.stringify(result), /private path/)
+})
+
+test('portable cache mode also reclaims unleased legacy system runtime caches while preserving active leases', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'portable-legacy-cache-clean-'))
+  const localAppData = path.join(root, 'local-appdata')
+  const portableRoot = path.join(root, 'portable')
+  t.after(() => rm(root, { recursive: true, force: true }))
+
+  const currentHash = 'a'.repeat(64)
+  const staleHash = 'b'.repeat(64)
+  const leasedHash = 'c'.repeat(64)
+  await mkdir(path.join(portableRoot, 'data', 'cache', 'runtime-cache', currentHash), { recursive: true })
+  await writeFile(path.join(portableRoot, 'portable-cache.flag'), '1\n')
+  await writeFile(path.join(portableRoot, 'runtime-capsule.json'), JSON.stringify({
+    schemaVersion: 1,
+    format: 'dshpack-zstd-v1',
+    sha256: currentHash,
+    filename: 'runtime/DSH-App.dshpack',
+    platform: process.platform,
+    arch: process.arch,
+    required: ['app/package.json'],
+  }))
+
+  const legacyParent = path.join(localAppData, 'DSH-Portable', 'runtime-cache')
+  const legacyCurrent = path.join(legacyParent, currentHash)
+  const legacyStale = path.join(legacyParent, staleHash)
+  const legacyLeased = path.join(legacyParent, leasedHash)
+  await mkdir(legacyCurrent, { recursive: true })
+  await mkdir(legacyStale, { recursive: true })
+  await mkdir(legacyLeased, { recursive: true })
+  await writeFile(path.join(legacyCurrent, 'sentinel.txt'), 'old C-drive copy')
+  await writeFile(path.join(legacyStale, 'sentinel.txt'), 'older C-drive copy')
+  await writeFile(path.join(legacyLeased, 'sentinel.txt'), 'leased C-drive copy')
+  const releaseLease = await acquireRuntimeLease(legacyLeased)
+  t.after(() => releaseLease())
+
+  const result = await cleanRetainedStorage({ root: portableRoot }, {
+    env: { ...process.env, LOCALAPPDATA: localAppData, DSH_PORTABLE_RUNTIME_CACHE: '', DSH_PORTABLE_WEBVIEW_CACHE: '' },
+    cleanLogs: async () => ({ removed: 0, deferred: 0, limited: false, failures: [] }),
+  })
+  assert.equal(result.runtimes, 2)
+  assert.equal(result.deferred, 1)
+  assert.equal(result.complete, false)
+  await access(path.join(portableRoot, 'data', 'cache', 'runtime-cache', currentHash))
+  await access(legacyLeased)
+  await assert.rejects(access(legacyCurrent), { code: 'ENOENT' })
+  await assert.rejects(access(legacyStale), { code: 'ENOENT' })
 })

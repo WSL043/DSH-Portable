@@ -243,6 +243,12 @@ namespace DshPortableBootstrap
         [DataMember(Name = "dshVersion")]
         public string DshVersion { get; set; }
 
+        [DataMember(Name = "shellContract")]
+        public int ShellContract { get; set; }
+
+        [DataMember(Name = "nodeVersion")]
+        public string NodeVersion { get; set; }
+
         [DataMember(Name = "payloads")]
         public PortablePayloads Payloads { get; set; }
     }
@@ -278,6 +284,21 @@ namespace DshPortableBootstrap
 
         [DataMember(Name = "dshVersion")]
         public string DshVersion { get; set; }
+
+        [DataMember(Name = "dshCommit")]
+        public string DshCommit { get; set; }
+
+        [DataMember(Name = "dshChannel")]
+        public string DshChannel { get; set; }
+
+        [DataMember(Name = "runtimeLayout")]
+        public string RuntimeLayout { get; set; }
+
+        [DataMember(Name = "nodeVersion")]
+        public string NodeVersion { get; set; }
+
+        [DataMember(Name = "shellContract")]
+        public int ShellContract { get; set; }
     }
 
     [DataContract]
@@ -573,7 +594,11 @@ namespace DshPortableBootstrap
                 }
 
                 if (upgradeExisting && offline && !String.IsNullOrEmpty(manifest.DshVersion))
-                    RequireSameCore(options.Destination, manifest.DshVersion);
+                {
+                    InstalledComponents installedForCheck = ReadInstalledComponents(options.Destination);
+                    if (!CanPreserveInstalledCoreOffline(installedForCheck, manifest.ShellContract, manifest.NodeVersion))
+                        RequireSameCore(options.Destination, manifest.DshVersion);
+                }
 
                 if (offline)
                 {
@@ -603,13 +628,22 @@ namespace DshPortableBootstrap
                         throw new InvalidOperationException(BootstrapText.L("现有 DSH-Portable 目录不完整；没有修改任何文件。", "The existing DSH-Portable folder is incomplete. No files were changed."));
                     InstalledComponents currentComponents = ReadInstalledComponents(options.Destination);
                     InstalledComponents stagedComponents = ReadInstalledComponents(extracted);
-                    if (!offline && currentComponents != null && stagedComponents != null
+                    if (currentComponents != null && stagedComponents != null
                         && !String.IsNullOrWhiteSpace(currentComponents.DshVersion)
                         && !String.Equals(currentComponents.DshVersion, stagedComponents.DshVersion, StringComparison.Ordinal))
                     {
-                        reportStatus(BootstrapText.L("正在为新版便携包验证当前 DSH 内核…", "Verifying the current DSH core for the new Portable package…"));
-                        StageCurrentCore(extracted, Path.Combine(stagingRoot, "core-preparation"), currentComponents.DshVersion, cancellationToken);
-                        stagedComponents = ReadInstalledComponents(extracted);
+                        if (!offline)
+                        {
+                            reportStatus(BootstrapText.L("正在为新版便携包验证当前 DSH 内核…", "Verifying the current DSH core for the new Portable package…"));
+                            StageCurrentCore(extracted, Path.Combine(stagingRoot, "core-preparation"), currentComponents.DshVersion, cancellationToken);
+                            stagedComponents = ReadInstalledComponents(extracted);
+                        }
+                        else if (CanPreserveInstalledCoreOffline(currentComponents, stagedComponents.ShellContract, stagedComponents.NodeVersion))
+                        {
+                            reportStatus(BootstrapText.L("正在保留当前已安装的 DSH 内核…", "Preserving the currently installed DSH core…"));
+                            PreserveInstalledCoreOffline(options.Destination, extracted, currentComponents);
+                            stagedComponents = ReadInstalledComponents(extracted);
+                        }
                     }
                     RequireSameCore(options.Destination, stagedComponents == null ? null : stagedComponents.DshVersion);
                     ValidatePreservedStateRoot();
@@ -729,6 +763,87 @@ namespace DshPortableBootstrap
                 }
             }
             catch { return null; }
+        }
+
+        private static bool CanPreserveInstalledCoreOffline(InstalledComponents current, int targetShellContract, string targetNodeVersion)
+        {
+            return current != null
+                && !String.IsNullOrWhiteSpace(current.DshVersion)
+                && current.ShellContract > 0
+                && current.ShellContract == targetShellContract
+                && !String.IsNullOrWhiteSpace(current.NodeVersion)
+                && String.Equals(current.NodeVersion, targetNodeVersion, StringComparison.Ordinal);
+        }
+
+        private static void PreserveInstalledCoreOffline(string destination, string extracted, InstalledComponents current)
+        {
+            string sourceCapsuleManifest = Path.Combine(destination, "runtime-capsule.json");
+            string sourceCapsuleArchive = Path.Combine(destination, "runtime", "DSH-App.dshpack");
+            string targetCapsuleManifest = Path.Combine(extracted, "runtime-capsule.json");
+            string targetCapsuleArchive = Path.Combine(extracted, "runtime", "DSH-App.dshpack");
+            string sourceApp = Path.Combine(destination, "app");
+            string targetApp = Path.Combine(extracted, "app");
+
+            if (File.Exists(sourceCapsuleManifest) && File.Exists(sourceCapsuleArchive))
+            {
+                EnsureDirectory(Path.GetDirectoryName(targetCapsuleArchive));
+                File.Copy(sourceCapsuleManifest, targetCapsuleManifest, true);
+                File.Copy(sourceCapsuleArchive, targetCapsuleArchive, true);
+                if (Directory.Exists(sourceApp))
+                {
+                    if (Directory.Exists(targetApp)) Directory.Delete(targetApp, true);
+                    CopyDirectoryRecursive(sourceApp, targetApp);
+                }
+            }
+            else if (Directory.Exists(sourceApp))
+            {
+                TryDeleteFile(targetCapsuleManifest);
+                TryDeleteFile(targetCapsuleArchive);
+                if (Directory.Exists(targetApp)) Directory.Delete(targetApp, true);
+                CopyDirectoryRecursive(sourceApp, targetApp);
+            }
+            else
+            {
+                throw new InvalidOperationException(BootstrapText.L(
+                    "当前安装的 DSH 内核文件不完整，无法在离线更新中保留。",
+                    "The currently installed DSH core files are incomplete and cannot be preserved during an offline update."));
+            }
+
+            string[] coreLicenses = { "DeepSeek-Harness-LICENSE.txt", "DeepSeek-Harness-THIRD_PARTY_NOTICES.md", "dsh-market-LICENSE.txt", "pnpm-LICENSE.txt" };
+            foreach (string name in coreLicenses)
+            {
+                string sourceLicense = Path.Combine(destination, "licenses", name);
+                if (File.Exists(sourceLicense))
+                {
+                    string targetLicense = Path.Combine(extracted, "licenses", name);
+                    EnsureDirectory(Path.GetDirectoryName(targetLicense));
+                    File.Copy(sourceLicense, targetLicense, true);
+                }
+            }
+
+            string stagedComponentsPath = Path.Combine(extracted, "licenses", "COMPONENTS.json");
+            string json = File.ReadAllText(stagedComponentsPath, Encoding.UTF8);
+            json = ReplaceJsonStringProperty(json, "dshVersion", current.DshVersion);
+            if (!String.IsNullOrEmpty(current.DshCommit)) json = ReplaceJsonStringProperty(json, "dshCommit", current.DshCommit);
+            if (!String.IsNullOrEmpty(current.DshChannel)) json = ReplaceJsonStringProperty(json, "dshChannel", current.DshChannel);
+            if (!String.IsNullOrEmpty(current.RuntimeLayout)) json = ReplaceJsonStringProperty(json, "runtimeLayout", current.RuntimeLayout);
+            File.WriteAllText(stagedComponentsPath, json, new UTF8Encoding(false));
+        }
+
+        private static string ReplaceJsonStringProperty(string json, string propertyName, string value)
+        {
+            string escaped = "\"" + (value ?? String.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            string pattern = "(\"" + Regex.Escape(propertyName) + "\"\\s*:\\s*)(?:\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|null)";
+            return Regex.Replace(json, pattern, "$1" + escaped.Replace("$", "$$"), RegexOptions.CultureInvariant);
+        }
+
+        private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
+        {
+            Directory.CreateDirectory(targetDir);
+            foreach (string file in Directory.GetFiles(sourceDir))
+                File.Copy(file, Path.Combine(targetDir, Path.GetFileName(file)), true);
+            foreach (string subDir in Directory.GetDirectories(sourceDir))
+                CopyDirectoryRecursive(subDir, Path.Combine(targetDir, Path.GetFileName(subDir)));
         }
 
         private static void RequireSameCore(string destination, string bundledCore)
@@ -2088,6 +2203,25 @@ namespace DshPortableBootstrap
         private readonly LinkLabel offlineLink;
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private bool running = true;
+        private bool failed;
+
+        private int ScalePx(int pixels)
+        {
+            int dpi = DeviceDpi > 0 ? DeviceDpi : 96;
+            return (int)Math.Round(pixels * (dpi / 96D), MidpointRounding.AwayFromZero);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x02E0 && options != null && options.UpgradeExisting) LayoutUpgrade();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) cancellation.Dispose();
+            base.Dispose(disposing);
+        }
 
         internal BootstrapWindow(BootstrapOptions options)
         {
@@ -2208,26 +2342,75 @@ namespace DshPortableBootstrap
                 }
                 LayoutUpgrade();
             }
-            Shown += async delegate { await RunAsync(); };
+            Shown += async delegate
+            {
+                if (options.UpgradeExisting) LayoutUpgrade();
+                await RunAsync();
+            };
             FormClosing += OnFormClosing;
         }
 
         private void LayoutUpgrade()
         {
             int center = ClientSize.Width / 2;
-            int top = Math.Max(120, (ClientSize.Height - 215) / 2);
-            titleLabel.Location = new Point(center - 230, top);
-            titleLabel.Size = new Size(460, 32);
+            int margin = ScalePx(32);
+            int maxWidth = Math.Max(ScalePx(320), ClientSize.Width - margin * 2);
+            int titleWidth = Math.Min(ScalePx(520), maxWidth);
+            int statusWidth = Math.Min(ScalePx(560), maxWidth);
+            int titleHeight = Math.Max(
+                ScalePx(32),
+                TextRenderer.MeasureText(titleLabel.Text ?? String.Empty, titleLabel.Font, new Size(titleWidth, int.MaxValue), TextFormatFlags.WordBreak).Height + ScalePx(6));
+            int statusMinHeight = failed ? ScalePx(108) : ScalePx(48);
+            int statusHeight = Math.Max(
+                statusMinHeight,
+                TextRenderer.MeasureText(statusLabel.Text ?? String.Empty, statusLabel.Font, new Size(statusWidth, int.MaxValue), TextFormatFlags.WordBreak).Height + ScalePx(8));
+            int ringSize = ScalePx(20);
+            int percentHeight = Math.Max(
+                ScalePx(24),
+                TextRenderer.MeasureText("100%  ·  100.0 MB / 100.0 MB", progressPercentLabel.Font).Height + ScalePx(4));
+            int buttonWidth = Math.Max(
+                ScalePx(96),
+                TextRenderer.MeasureText(actionButton.Text ?? String.Empty, actionButton.Font).Width + ScalePx(28));
+            int buttonHeight = Math.Max(ScalePx(34), TextRenderer.MeasureText(actionButton.Text ?? String.Empty, actionButton.Font).Height + ScalePx(14));
+            int linkWidth = Math.Min(
+                Math.Max(ScalePx(310), TextRenderer.MeasureText(offlineLink.Text ?? String.Empty, offlineLink.Font).Width + ScalePx(24)),
+                maxWidth);
+            int linkHeight = Math.Max(ScalePx(24), TextRenderer.MeasureText(offlineLink.Text ?? String.Empty, offlineLink.Font).Height + ScalePx(6));
+
+            int gapSm = ScalePx(12);
+            int gapMd = ScalePx(18);
+            int totalHeight = titleHeight + gapSm + statusHeight + gapMd
+                + (failed ? 0 : ringSize + gapSm + percentHeight + gapMd)
+                + buttonHeight + (offlineLink.Visible ? gapSm + linkHeight : 0);
+            int y = Math.Max(ScalePx(48), (ClientSize.Height - totalHeight) / 2);
+
+            titleLabel.Location = new Point(center - titleWidth / 2, y);
+            titleLabel.Size = new Size(titleWidth, titleHeight);
             titleLabel.TextAlign = ContentAlignment.MiddleCenter;
-            statusLabel.Location = new Point(center - 270, top + 48);
-            statusLabel.Size = new Size(540, 48);
+            y += titleHeight + gapSm;
+
+            statusLabel.Location = new Point(center - statusWidth / 2, y);
+            statusLabel.Size = new Size(statusWidth, statusHeight);
             statusLabel.TextAlign = ContentAlignment.MiddleCenter;
-            activityRing.Location = new Point(center - 10, top + 110);
-            progressPercentLabel.Location = new Point(center - 270, top + 143);
-            progressPercentLabel.Size = new Size(540, 24);
-            actionButton.Location = new Point(center - 46, top + 185);
-            offlineLink.Location = new Point(center - 155, top + 229);
-            offlineLink.Size = new Size(310, 24);
+            y += statusHeight + gapMd;
+
+            if (!failed)
+            {
+                activityRing.Location = new Point(center - ringSize / 2, y);
+                activityRing.Size = new Size(ringSize, ringSize);
+                y += ringSize + gapSm;
+
+                progressPercentLabel.Location = new Point(center - statusWidth / 2, y);
+                progressPercentLabel.Size = new Size(statusWidth, percentHeight);
+                y += percentHeight + gapMd;
+            }
+
+            actionButton.Location = new Point(center - buttonWidth / 2, y);
+            actionButton.Size = new Size(buttonWidth, buttonHeight);
+            y += buttonHeight + gapSm;
+
+            offlineLink.Location = new Point(center - linkWidth / 2, y);
+            offlineLink.Size = new Size(linkWidth, linkHeight);
             offlineLink.TextAlign = ContentAlignment.MiddleCenter;
         }
 
@@ -2246,6 +2429,7 @@ namespace DshPortableBootstrap
                 BootstrapResult result = installer.Failure(error);
                 WriteResult(options.ResultFile, result);
                 running = false;
+                failed = true;
                 activityRing.Visible = false;
                 progressPercentLabel.Visible = false;
                 titleLabel.Text = options.UpgradeExisting
@@ -2254,10 +2438,11 @@ namespace DshPortableBootstrap
                 statusLabel.Text = result.Message;
                 statusLabel.ForeColor = options.UpgradeExisting && options.DarkTheme
                     ? Color.FromArgb(255, 110, 110) : Color.FromArgb(176, 38, 38);
-                statusLabel.Size = options.UpgradeExisting ? new Size(540, 108) : new Size(464, 48);
                 offlineLink.Visible = true;
                 actionButton.Enabled = true;
                 actionButton.Text = BootstrapText.L("关闭", "Close");
+                if (options.UpgradeExisting) LayoutUpgrade();
+                else statusLabel.Size = new Size(ScalePx(464), ScalePx(48));
                 ActiveControl = actionButton;
             }
         }

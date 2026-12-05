@@ -198,6 +198,16 @@ test('offline complete manifests preflight the signed Windows ZIP and delegate o
   assert.equal(result.fullPackageManifestFile, await realpath(input))
   await writeOfflineManifest(input, { ...full, dshVersion: '0.1.0-rc.5' })
   assert.equal((await read()).status, 'product-core-mismatch')
+  const installedComponents = JSON.parse(await readFile(path.join(fixture.root, 'licenses', 'COMPONENTS.json'), 'utf8'))
+  const sameContractComponents = { ...installedComponents, shellContract: 4 }
+  await writeFile(path.join(fixture.root, 'licenses', 'COMPONENTS.json'), JSON.stringify(sameContractComponents))
+  await writeOfflineManifest(input, { ...full, dshVersion: '0.1.0-rc.5', shellContract: 4, nodeVersion: installedComponents.nodeVersion })
+  const preserved = await read()
+  assert.equal(preserved.status, 'full-package-required')
+  assert.equal(preserved.preservesCurrentCore, true)
+  await writeOfflineManifest(input, { ...full, dshVersion: '0.1.0-rc.5', shellContract: 5, nodeVersion: installedComponents.nodeVersion })
+  assert.equal((await read()).status, 'product-core-mismatch')
+  await writeFile(path.join(fixture.root, 'licenses', 'COMPONENTS.json'), JSON.stringify(installedComponents))
   for (const [patch, message] of [[{ filename: '../complete.zip' }, /archive name/i], [{ bytes: payload.length - 1 }, /size/i],
     [{ sha256: 'a'.repeat(64) }, /digest/i]]) {
     await writeOfflineManifest(input, { ...full, payloads: { windowsX64: { ...full.payloads.windowsX64, ...patch } } })

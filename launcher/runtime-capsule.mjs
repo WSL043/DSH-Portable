@@ -30,7 +30,7 @@ function safeRelativePath(value) {
   return normalized
 }
 
-function portableFolderCacheEnabled(portableRoot) {
+export function portableFolderCacheEnabled(portableRoot) {
   if (!portableRoot) return false
   try {
     if (existsSync(path.join(portableRoot, 'portable-cache.flag'))) return true
@@ -41,6 +41,13 @@ function portableFolderCacheEnabled(portableRoot) {
   } catch {
     return false
   }
+}
+
+export function defaultSystemRuntimeCacheParent(env = process.env) {
+  const local = env.LOCALAPPDATA || (process.platform === 'win32'
+    ? path.join(os.homedir(), 'AppData', 'Local')
+    : path.join(os.homedir(), '.cache'))
+  return path.join(local, 'DSH-Portable', 'runtime-cache')
 }
 
 export function runtimeCacheParent(env = process.env, portableRoot = null) {
@@ -57,10 +64,7 @@ export function runtimeCacheParent(env = process.env, portableRoot = null) {
   if (portableRoot && portableFolderCacheEnabled(portableRoot)) {
     return path.join(path.resolve(portableRoot), 'data', 'cache', 'runtime-cache')
   }
-  const local = env.LOCALAPPDATA || (process.platform === 'win32'
-    ? path.join(os.homedir(), 'AppData', 'Local')
-    : path.join(os.homedir(), '.cache'))
-  return path.join(local, 'DSH-Portable', 'runtime-cache')
+  return defaultSystemRuntimeCacheParent(env)
 }
 
 function runtimeGcLock(cacheParent, hash) {
@@ -536,7 +540,7 @@ export async function cleanUnusedRuntimeCaches(root, options = {}) {
       retained.push({ ...identity, reason: 'incomplete-recent-or-active' })
       continue
     }
-    if (!incomplete && hash === manifest.sha256) {
+    if (!incomplete && hash === manifest.sha256 && !options.cleanCurrentHash) {
       await activeRuntimeLeases(paths.cacheParent, hash, { reclaimStale: true })
       retained.push({ ...identity, reason: 'current' })
       continue

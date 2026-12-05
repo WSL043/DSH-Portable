@@ -594,6 +594,8 @@ try {
         schemaVersion = 2
         version = $PortableVersion
         dshVersion = [string]$DshLock.version
+        shellContract = $ShellContract
+        nodeVersion = [string]$Lock.node.version
         releaseChannel = $ReleaseChannel
         payloads = [ordered]@{
             windowsX64 = [ordered]@{

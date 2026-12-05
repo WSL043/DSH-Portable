@@ -149,6 +149,7 @@
       "http-readiness.mjs",
       "launcher-log.mjs",
       "log-history.mjs",
+      "market-patch.mjs",
       "official-market.mjs",
       "official-profile-bundles.mjs",
       "operation-trace.mjs",

@@ -155,68 +155,88 @@ namespace DshPortable
 
         private void ShowFailure(string message)
         {
+            string headline = IsStopCommand(launcherArgs)
+                ? L("DeepSeek Harness 停止失败。", "DeepSeek Harness could not stop.")
+                : L("DeepSeek Harness 启动失败。", "DeepSeek Harness could not start.");
+            bool sharedFilesBusy = desktopStart && (message ?? String.Empty).Split('\n').Any(line =>
+                JsonString(line, "type") == "portable-error" && JsonString(line, "code") == "SHARED_COMPONENTS_BUSY");
+            string details = sharedFilesBusy
+                ? L("另一个 Portable 环境正在使用共享文件。请等待该操作完成，然后关闭此窗口并重新启动 Portable。",
+                    "Another Portable environment is using shared files. Wait for it to finish, then close this window and reopen Portable.")
+                : message ?? string.Empty;
+            PresentFailureSurface(headline, details, hideWebView: true, bringToFront: false);
+        }
+
+        private void ShowShutdownFailure(string message)
+        {
+            string launcherLog = Path.Combine(ResolveLauncherLogDirectory(), "launcher.log");
+            string details = (message ?? string.Empty) + "\r\n\r\n" + L("日志 / Log: ", "Log: ") + launcherLog;
+            PresentFailureSurface(
+                L("DeepSeek Harness 停止失败。", "DeepSeek Harness could not stop."),
+                details,
+                hideWebView: false,
+                bringToFront: true);
+        }
+
+        private void PresentFailureSurface(string headline, string details, bool hideWebView, bool bringToFront)
+        {
             operationRunning = false;
-            if (!hiddenForAutomation)
+            if (hideWebView && !hiddenForAutomation)
             {
                 ShowInTaskbar = true;
                 Opacity = 1;
             }
             launchPanel.Visible = true;
-            webView.Visible = false;
+            if (hideWebView) webView.Visible = false;
+            if (bringToFront) launchPanel.BringToFront();
             activityRing.Visible = false;
-            RestoreFailureIdentity();
-            if (!desktopStart) ClientSize = new Size(640, 360);
-            launchContent.Size = new Size(584, 304);
-            CenterLaunchContent();
-            MinimumSize = desktopStart ? new Size(900, 620) : Size.Empty;
-            FormBorderStyle = desktopStart ? FormBorderStyle.Sizable : FormBorderStyle.FixedDialog;
-            MaximizeBox = desktopStart;
-            MinimizeBox = desktopStart;
-            statusLabel.AutoEllipsis = false;
-            statusLabel.Location = new Point(80, 53);
-            statusLabel.Size = new Size(480, 28);
-            statusLabel.Text = IsStopCommand(launcherArgs)
-                ? L("DeepSeek Harness 停止失败。", "DeepSeek Harness could not stop.")
-                : L("DeepSeek Harness 启动失败。", "DeepSeek Harness could not start.");
-            statusLabel.ForeColor = Color.FromArgb(178, 38, 38);
-            bool sharedFilesBusy = desktopStart && (message ?? String.Empty).Split('\n').Any(line =>
-                JsonString(line, "type") == "portable-error" && JsonString(line, "code") == "SHARED_COMPONENTS_BUSY");
-            detailsBox.Text = sharedFilesBusy
-                ? L("另一个 Portable 环境正在使用共享文件。请等待该操作完成，然后关闭此窗口并重新启动 Portable。",
-                    "Another Portable environment is using shared files. Wait for it to finish, then close this window and reopen Portable.")
-                : message ?? string.Empty;
-            detailsBox.Visible = true;
-            copyButton.Visible = true;
-            closeButton.Location = new Point(468, 252);
-            closeButton.Visible = true;
-            AcceptButton = closeButton;
-            ActiveControl = closeButton;
-        }
 
-        private void ShowShutdownFailure(string message)
-        {
-            operationRunning = false;
-            launchPanel.Visible = true;
-            launchPanel.BringToFront();
-            activityRing.Visible = false;
-            RestoreFailureIdentity();
-            if (!desktopStart) ClientSize = new Size(640, 360);
-            launchContent.Size = new Size(584, 304);
+            int dpi = DeviceDpi > 0 ? DeviceDpi : 96;
+            if (!desktopStart) ClientSize = new Size(DesktopTitleStrip.ScalePixels(640, dpi), DesktopTitleStrip.ScalePixels(360, dpi));
+            int contentWidth = DesktopTitleStrip.ScalePixels(584, dpi);
+            int contentHeight = DesktopTitleStrip.ScalePixels(304, dpi);
+            launchContent.Size = new Size(contentWidth, contentHeight);
             CenterLaunchContent();
             MinimumSize = desktopStart ? new Size(900, 620) : Size.Empty;
             FormBorderStyle = desktopStart ? FormBorderStyle.Sizable : FormBorderStyle.FixedDialog;
             MaximizeBox = desktopStart;
             MinimizeBox = desktopStart;
+
+            RestoreFailureIdentity();
+
+            int padX = DesktopTitleStrip.ScalePixels(24, dpi);
+            int textX = productLabel.Left;
+            int textWidth = productLabel.Width;
+            int statusY = productLabel.Bottom + DesktopTitleStrip.ScalePixels(4, dpi);
+            int statusHeight = Math.Max(
+                DesktopTitleStrip.ScalePixels(28, dpi),
+                DesktopTitleStrip.MeasureText(statusLabel, headline, statusLabel.Font).Height + DesktopTitleStrip.ScalePixels(4, dpi));
             statusLabel.AutoEllipsis = false;
-            statusLabel.Location = new Point(80, 53);
-            statusLabel.Size = new Size(480, 28);
-            statusLabel.Text = L("DeepSeek Harness 停止失败。", "DeepSeek Harness could not stop.");
+            statusLabel.Location = new Point(textX, statusY);
+            statusLabel.Size = new Size(textWidth, statusHeight);
+            statusLabel.Text = headline;
             statusLabel.ForeColor = Color.FromArgb(178, 38, 38);
-            string launcherLog = Path.Combine(ResolveLauncherLogDirectory(), "launcher.log");
-            detailsBox.Text = (message ?? string.Empty) + "\r\n\r\n" + L("日志 / Log: ", "Log: ") + launcherLog;
+
+            int buttonHeight = DesktopTitleStrip.ScalePixels(32, dpi);
+            int buttonY = contentHeight - padX - buttonHeight;
+            int detailsTop = Math.Max(productIcon.Bottom, statusLabel.Bottom) + DesktopTitleStrip.ScalePixels(14, dpi);
+            int detailsHeight = Math.Max(DesktopTitleStrip.ScalePixels(96, dpi), buttonY - detailsTop - DesktopTitleStrip.ScalePixels(12, dpi));
+            detailsBox.Location = new Point(padX, detailsTop);
+            detailsBox.Size = new Size(contentWidth - padX * 2, detailsHeight);
+            detailsBox.Text = details;
             detailsBox.Visible = true;
+
+            int copyWidth = Math.Max(
+                DesktopTitleStrip.ScalePixels(128, dpi),
+                DesktopTitleStrip.MeasureText(copyButton, copyButton.Text, copyButton.Font).Width + DesktopTitleStrip.ScalePixels(24, dpi));
+            int closeWidth = Math.Max(
+                DesktopTitleStrip.ScalePixels(92, dpi),
+                DesktopTitleStrip.MeasureText(closeButton, closeButton.Text, closeButton.Font).Width + DesktopTitleStrip.ScalePixels(24, dpi));
+            copyButton.Location = new Point(padX, buttonY);
+            copyButton.Size = new Size(copyWidth, buttonHeight);
             copyButton.Visible = true;
-            closeButton.Location = new Point(468, 252);
+            closeButton.Location = new Point(contentWidth - padX - closeWidth, buttonY);
+            closeButton.Size = new Size(closeWidth, buttonHeight);
             closeButton.Visible = true;
             AcceptButton = closeButton;
             ActiveControl = closeButton;
@@ -230,20 +250,22 @@ namespace DshPortable
             int padX = DesktopTitleStrip.ScalePixels(24, dpi);
             int padY = DesktopTitleStrip.ScalePixels(20, dpi);
             int textX = padX + iconSize + DesktopTitleStrip.ScalePixels(16, dpi);
-            int textWidth = Math.Max(DesktopTitleStrip.ScalePixels(480, dpi), launchContent.Width - textX - padX);
+            int textWidth = Math.Max(DesktopTitleStrip.ScalePixels(360, dpi), launchContent.Width - textX - padX);
             productIcon.Visible = true;
             productIcon.Location = new Point(padX, padY);
             productIcon.Size = new Size(iconSize, iconSize);
             productLabel.Text = "DeepSeek Harness";
             productLabel.TextAlign = ContentAlignment.MiddleLeft;
-            productLabel.Font = new Font("Segoe UI Semibold", 14F, FontStyle.Bold, GraphicsUnit.Point);
+            if (failureTitleFont == null) failureTitleFont = new Font("Segoe UI Semibold", 14F, FontStyle.Bold, GraphicsUnit.Point);
+            if (failureStatusFont == null) failureStatusFont = new Font("Segoe UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
+            productLabel.Font = failureTitleFont;
             int titleHeight = Math.Max(
                 DesktopTitleStrip.ScalePixels(30, dpi),
                 DesktopTitleStrip.MeasureText(productLabel, productLabel.Text, productLabel.Font).Height + DesktopTitleStrip.ScalePixels(4, dpi));
             productLabel.Location = new Point(textX, DesktopTitleStrip.ScalePixels(18, dpi));
             productLabel.Size = new Size(textWidth, titleHeight);
             statusLabel.TextAlign = ContentAlignment.MiddleLeft;
-            statusLabel.Font = new Font("Segoe UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
+            statusLabel.Font = failureStatusFont;
         }
     }
 }

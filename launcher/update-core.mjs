@@ -621,9 +621,18 @@ function localUpdatePlan(manifest, installed, platform, scope, manifestFile, for
       current: installed.portableVersion, latest: manifest.version, productCurrent: installed.portableVersion, productLatest: manifest.version,
       engineCurrent: installed.dshVersion, releaseChannel, fullPackageManifestFile: manifestFile }
     if (platform !== 'windows-x64') return { result: { ...result, status: 'wrong-platform', existingFullUpdater: false } }
-    if (!forDownload && manifest.dshVersion && manifest.dshVersion !== installed.dshVersion) {
+    const offlinePreservesCore = Number.isSafeInteger(manifest.shellContract)
+      && manifest.shellContract > 0
+      && manifest.shellContract === Number(installed.shellContract ?? 0)
+      && typeof manifest.nodeVersion === 'string'
+      && manifest.nodeVersion.length > 0
+      && manifest.nodeVersion === installed.nodeVersion
+    if (!forDownload && manifest.dshVersion && manifest.dshVersion !== installed.dshVersion && !offlinePreservesCore) {
       return { result: { ...result, status: 'product-core-mismatch', delivery: 'none', existingFullUpdater: false,
         engineLatest: manifest.dshVersion, message: productCoreMismatchMessage(installed.dshVersion, manifest.dshVersion) } }
+    }
+    if (offlinePreservesCore && manifest.dshVersion && manifest.dshVersion !== installed.dshVersion) {
+      result = { ...result, preservesCurrentCore: true }
     }
     component = manifest.payloads.windowsX64
     if (!component || !Number.isSafeInteger(component.bytes) || component.bytes <= 0 || !/^[a-f0-9]{64}$/i.test(String(component.sha256 ?? ''))) {

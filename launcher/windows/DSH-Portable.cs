@@ -50,6 +50,8 @@ namespace DshPortable
         private readonly TextBox detailsBox;
         private readonly Button copyButton;
         private readonly Button closeButton;
+        private Font failureTitleFont;
+        private Font failureStatusFont;
         private WebView2 webView;
         private readonly NotifyIcon trayIcon;
         private readonly ContextMenuStrip trayMenu;
@@ -181,7 +183,12 @@ namespace DshPortable
             // The window has no drawn caption (WS_CAPTION is removed), but the title still names the taskbar button.
             Text = "DeepSeek Harness";
             systemIcons = new DesktopSystemIcons(Assembly.GetExecutingAssembly());
-            Disposed += delegate { systemIcons.Dispose(); };
+            Disposed += delegate
+            {
+                systemIcons.Dispose();
+                if (failureTitleFont != null) failureTitleFont.Dispose();
+                if (failureStatusFont != null) failureStatusFont.Dispose();
+            };
             systemIconDark = DesktopSystemIcons.IsSystemDark();
             Icon = systemIcons.ForBackground(systemIconDark);
             // Keep the executable-owned DSH icon on the native frame so the
