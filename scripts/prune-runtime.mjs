@@ -76,7 +76,7 @@ const reviewedPackagingOnlyPayloads = [
   },
   {
     packagePath: ['@mixmark-io', 'domino'],
-    runtimeEntry: /^\.\/lib\/?$/,
+    runtimeEntry: /^\.\/lib(?:\/index\.js|\/)?$/,
     remove: ['test', '.yarn'],
   },
 ]
