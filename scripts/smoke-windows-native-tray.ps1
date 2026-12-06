@@ -373,8 +373,11 @@ try {
             if (-not [bool]$ProductUpdateEnabledField.GetValue($Window) -or -not [bool]$EngineUpdateEnabledField.GetValue($Window) -or $AutomaticItem.ShortcutKeyDisplayString -ne 'On') {
                 throw 'Automatic update check status did not change immediately after click'
             }
-            $SavedSettings = Get-Content -Raw -LiteralPath $SettingsPath
-            if (-not (Test-Path -LiteralPath $SettingsPath) -or $SavedSettings -notmatch '"productUpdateCheckEnabled":true' -or $SavedSettings -notmatch '"engineUpdateCheckEnabled":true') {
+            if (-not (Test-Path -LiteralPath $SettingsPath)) {
+                throw 'Automatic update check preference was not saved'
+            }
+            $SavedSettings = Get-Content -Raw -LiteralPath $SettingsPath | ConvertFrom-Json
+            if ($SavedSettings.productUpdateCheckEnabled -ne $true -or $SavedSettings.engineUpdateCheckEnabled -ne $true) {
                 throw 'Automatic update check preference was not saved'
             }
 
