@@ -20,6 +20,43 @@ async function emptyDirectories(directory, found = []) {
   return found
 }
 
+const ZERO_X_ONLY_SETTINGS_KEYS = ['preferredCore', 'coreRestore', 'engineUpdateCheckEnabled', 'keepCacheInPortableFolder', 'productUpdateCheckEnabled']
+
+/**
+ * Maps 0.x launcher-settings.json into canonical 1.x schemaVersion 2 settings,
+ * preserving shared user preferences and archiving 0.x-only keys separately.
+ */
+export async function migrateZeroXLauncherSettings(sourceSettings, targetBaseDataDir) {
+  const source = sourceSettings && typeof sourceSettings === 'object' ? sourceSettings : {}
+  const closeBehavior = source.closeBehavior === 'exit' ? 'exit' : 'minimize-to-tray'
+  const updateCheckEnabled = typeof source.productUpdateCheckEnabled === 'boolean'
+    ? source.productUpdateCheckEnabled
+    : source.updateCheckEnabled === true
+  const customUpdateMirror = typeof source.customUpdateMirror === 'string' ? source.customUpdateMirror.trim() : ''
+  const migrated = {
+    schemaVersion: 2,
+    closeBehavior,
+    updateChannel: 'stable',
+    updateCheckEnabled,
+    activeEnvironment: 'default',
+    customUpdateMirror,
+    proxy: { mode: 'system', url: '' },
+  }
+  const legacyArchive = {}
+  for (const key of ZERO_X_ONLY_SETTINGS_KEYS) {
+    if (Object.hasOwn(source, key)) legacyArchive[key] = source[key]
+  }
+  await mkdir(path.join(targetBaseDataDir, 'launcher'), { recursive: true })
+  const targetFile = path.join(targetBaseDataDir, 'launcher-settings.json')
+  await writeFile(targetFile, `${JSON.stringify(migrated, null, 2)}\n`, 'utf8')
+  let legacyFile = null
+  if (Object.keys(legacyArchive).length > 0) {
+    legacyFile = path.join(targetBaseDataDir, 'launcher', 'legacy-0x-settings.json')
+    await writeFile(legacyFile, `${JSON.stringify({ schemaVersion: 1, archivedAt: new Date().toISOString(), legacy0x: legacyArchive }, null, 2)}\n`, 'utf8')
+  }
+  return { migrated, targetFile, legacyArchive, legacyFile }
+}
+
 export async function importNativeData(archive, desktopRoot, { workspaceRoot = process.cwd(), passwordFile } = {}) {
   const workspace = await realpath(workspaceRoot)
   function localPath(value) {

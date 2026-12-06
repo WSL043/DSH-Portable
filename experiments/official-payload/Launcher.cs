@@ -26,7 +26,8 @@ internal static class PortableLauncher {
     private const string ProtocolRoot = @"Software\Classes\dsh";
     private const string ProtocolKey = ProtocolRoot + @"\shell\open\command";
     private static RegistrySnapshot ProtocolBefore;
-    private static string Root, AppRoot, DataRoot, LauncherData;
+    private static string Root, AppRoot, BaseDataRoot, DataRoot, LauncherData, ActiveEnvironment = "default";
+    private static LauncherSettings.Snapshot ActiveSettings = new LauncherSettings.Snapshot();
 
     // Chinese UI on Chinese Windows, English elsewhere; diagnostics stay in English.
     private static readonly bool Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
@@ -92,12 +93,14 @@ internal static class PortableLauncher {
         Root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
         if (Root.Length <= 3) throw new IOException("Extract into a folder, not a drive root. / 请解压到独立文件夹。");
         CheckPath(Root);
-        AppRoot = Path.Combine(Root, "app"); DataRoot = Path.Combine(Root, "data"); LauncherData = Path.Combine(DataRoot, "launcher");
-        string link = null, probe = null, maintenance = null, installerFile = null, indexFile = null; int restartPid = 0;
+        AppRoot = Path.Combine(Root, "app"); BaseDataRoot = Path.Combine(Root, "data"); LauncherData = Path.Combine(BaseDataRoot, "launcher");
+        string link = null, probe = null, maintenance = null, installerFile = null, indexFile = null, requestedEnv = null; int restartPid = 0;
         for (int i = 0; i < args.Length; i++) {
             string arg = args[i]; int value;
             if (arg.StartsWith("--probe-port=") && probe == null && Int32.TryParse(arg.Substring(13), out value) && value >= 1024 && value <= 65535) probe = value.ToString();
             else if (arg.StartsWith("--restart-after=") && restartPid == 0 && Int32.TryParse(arg.Substring(16), out value) && value > 0) restartPid = value;
+            else if (arg == "--environment" && requestedEnv == null && i + 1 < args.Length) requestedEnv = args[++i];
+            else if (arg.StartsWith("--environment=") && requestedEnv == null) requestedEnv = arg.Substring(14);
             // The protocol handler registered by this launcher passes the link as the token after --open.
             else if (arg == "--open") {
                 if (link != null || i + 1 >= args.Length || !IsValidLink(args[i + 1])) throw new IOException("Invalid dsh:// link.");
@@ -117,6 +120,9 @@ internal static class PortableLauncher {
         if (args.Length == 0 && (Control.ModifierKeys & Keys.Shift) != 0) maintenance = "choose";
         if (maintenance != null && (link != null || probe != null || restartPid != 0)) throw new IOException(T("维护不能与会话跳转同时执行。", "Maintenance cannot be combined with a session handoff."));
         if (indexFile != null && installerFile == null) throw new IOException("An index file requires an installer file.");
+        ActiveSettings = LauncherSettings.Load(Root);
+        ActiveEnvironment = LauncherSettings.NormalizeEnvironmentId(requestedEnv ?? ActiveSettings.ActiveEnvironment);
+        DataRoot = LauncherSettings.ResolveEnvDataRoot(Root, ActiveEnvironment);
         CheckDataDirectories(); Directory.CreateDirectory(LauncherData);
         bool created;
         using (var mutex = new Mutex(true, MutexName(Root), out created)) {
@@ -545,6 +551,18 @@ internal static class PortableLauncher {
         start.EnvironmentVariables["DSH_AGENTS_HOME"] = agentsHome;
         string nativeAddonCache = Path.Combine(DataRoot, "cache", "native-addons");
         start.EnvironmentVariables["NARB_NATIVE_CACHE_DIR"] = nativeAddonCache;
+        start.EnvironmentVariables["DSH_PORTABLE_ENVIRONMENT"] = ActiveEnvironment;
+        if (!String.IsNullOrEmpty(ActiveSettings.CustomUpdateMirror) && String.IsNullOrEmpty(start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"]))
+            start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"] = ActiveSettings.CustomUpdateMirror;
+        if (String.Equals(ActiveSettings.ProxyMode, "custom", StringComparison.Ordinal) && !String.IsNullOrEmpty(ActiveSettings.ProxyUrl)) {
+            start.EnvironmentVariables["HTTPS_PROXY"] = ActiveSettings.ProxyUrl;
+            start.EnvironmentVariables["HTTP_PROXY"] = ActiveSettings.ProxyUrl;
+            if (String.IsNullOrEmpty(start.EnvironmentVariables["NO_PROXY"])) start.EnvironmentVariables["NO_PROXY"] = "127.0.0.1,localhost";
+            start.EnvironmentVariables["NODE_USE_ENV_PROXY"] = "1";
+        } else if (String.Equals(ActiveSettings.ProxyMode, "direct", StringComparison.Ordinal)) {
+            start.EnvironmentVariables.Remove("HTTPS_PROXY");
+            start.EnvironmentVariables.Remove("HTTP_PROXY");
+        }
         Directory.CreateDirectory(Path.Combine(DataRoot, "electron")); Directory.CreateDirectory(Path.Combine(DataRoot, "dsh-home")); Directory.CreateDirectory(agentsHome); Directory.CreateDirectory(nativeAddonCache);
         return Process.Start(start);
     }
@@ -644,7 +662,7 @@ internal static class PortableLauncher {
         }
     }
     private static void CheckDataDirectories() {
-        CheckDirectoryPaths(DataRoot, LauncherData, Path.Combine(DataRoot, "electron"),
+        CheckDirectoryPaths(BaseDataRoot, LauncherData, DataRoot, Path.Combine(DataRoot, "electron"),
             Path.Combine(DataRoot, "dsh-home"), Path.Combine(DataRoot, "agents"), Path.Combine(DataRoot, "cache", "native-addons"));
     }
     private static bool HasOwnedProcesses(string appRoot, bool onError = true) {
