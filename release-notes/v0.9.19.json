@@ -1,0 +1,35 @@
+{
+  "version": "0.9.19",
+  "zh": {
+    "summary": "为官方插件市场发现页（含 awesome-index.json）增加持久化磁盘缓存、后台静默更新、断网兜底与多源 CDN 自动回退，并兼容上游依赖新布局。",
+    "highlights": [
+      "新增插件市场索引持久化磁盘缓存（<baseStateRoot>/data/cache/market-indexes/）：30 分钟内再次打开「发现」直接本地毫秒级秒开，无需重复下载 9.85 MB 的 awesome-index.json（#285）。",
+      "支持 Stale-While-Revalidate 后台静默更新：30 分钟至 24 小时内先秒开本地缓存，同时在后台单飞合并拉取最新索引，不阻塞界面。",
+      "支持断网与 CDN 故障降级兜底：当缓存已过期且上游超时或离线时，自动回退展示最近一次有效缓存，不再直接报超时白屏。",
+      "为 awesome-index.json 增加多源 CDN 自动回退（cdn.jsdelivr.net → fastly.jsdelivr.net → raw.githubusercontent.com），全链路继续严格遵守官方解析器与 redirect: error 安全边界。",
+      "兼容上游 @mixmark-io/domino 2.3.0 的 ./lib/index.js 入口布局，避免后续内核构建与运行时裁剪误报。"
+    ],
+    "upgradeNotes": [
+      "支持从 0.9.18 及更早的 0.9.x 便携版原地更新，并保留现有数据、插件与已选内核（保持 Contract 4 兼容）。"
+    ],
+    "acknowledgements": [
+      "感谢 @a4you2163 持续反馈插件市场索引体积与发现页加载体验（#285）。"
+    ]
+  },
+  "en": {
+    "summary": "Adds persistent disk caching, stale-while-revalidate background refresh, offline fallback, and multi-source CDN failover for Discover market indexes (including awesome-index.json), plus upstream @mixmark-io/domino 2.3.0 compatibility.",
+    "highlights": [
+      "Adds persistent disk caching under <baseStateRoot>/data/cache/market-indexes/ so reopening Discover within 30 minutes loads immediately from disk without re-downloading the ~9.85 MB awesome-index.json (#285).",
+      "Adds Stale-While-Revalidate refresh: cached indexes aged 30 minutes to 24 hours render immediately while a single coalesced background fetch refreshes disk cache without blocking UI.",
+      "Adds offline and CDN-outage fallback: when an expired cache exists and upstream times out or is unreachable, Discover gracefully serves the last valid cached index instead of failing.",
+      "Adds automatic multi-source CDN failover for awesome-index.json (cdn.jsdelivr.net -> fastly.jsdelivr.net -> raw.githubusercontent.com) while preserving official index parsing and redirect: error guards.",
+      "Updates runtime pruning rules to accept @mixmark-io/domino 2.3.0's ./lib/index.js entry point."
+    ],
+    "upgradeNotes": [
+      "Upgrades in place from 0.9.18 and earlier 0.9.x portable packages while preserving user data, plugins, and the selected core (Contract 4 compatible)."
+    ],
+    "acknowledgements": [
+      "Thanks to @a4you2163 for feedback on plugin market index size and Discover loading experience (#285)."
+    ]
+  }
+}
