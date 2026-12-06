@@ -15,20 +15,15 @@ const DESKTOP_ONLY_PATCH_CONTENT = [
   '',
 ].join('\n')
 
-function isCommunityMarketDisabledInPatch(patchText, packageName) {
-  if (!patchText) return false
-  const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  // Match a YAML block referencing the community market id/name followed by disabled: true before the next list item.
-  const blockPattern = new RegExp(`(?:^|\\n)[ \\t]*-[ \\t]+(?:id|name):[ \\t]*['"]?${escaped}['"]?(?:\\n(?![ \\t]*-[ \\t]).*)*?\\n[ \\t]+disabled:[ \\t]*true\\b`, 'm')
-  return blockPattern.test(patchText)
-}
-
-function referencesCommunityMarketInYaml(yamlText, packageName) {
-  if (!yamlText) return false
-  const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const namePattern = new RegExp(`(?:^|\\n)[ \\t]*-?[ \\t]*name:[ \\t]*['"]?${escaped}(?:\\/[\\w.-]+)?['"]?(?:[ \\t]*#.*)?$`, 'm')
-  return namePattern.test(yamlText)
-}
+const COMMUNITY_PACKAGE_META = COMMUNITY_PLUGIN_MARKET_PACKAGES.map(name => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return {
+    name,
+    segments: name.split('/'),
+    disabledPattern: new RegExp(`(?:^|\\n)[ \\t]*-[ \\t]+(?:id|name):[ \\t]*['"]?${escaped}['"]?(?:\\n(?![ \\t]*-[ \\t]).*)*?\\n[ \\t]+disabled:[ \\t]*true\\b`, 'm'),
+    referencePattern: new RegExp(`(?:^|\\n)[ \\t]*-?[ \\t]*name:[ \\t]*['"]?${escaped}(?:\\/[\\w.-]+)?['"]?(?:[ \\t]*#.*)?$`, 'm'),
+  }
+})
 
 function materializeDesktopOnlyPatch(layout, { exists = existsSync, mkdirFn = mkdirSync, writeFn = writeFileSync } = {}) {
   const staticPatch = path.join(path.dirname(layout.desktopBridgePatch), 'cordis.desktop-only.patch.yml')
@@ -54,10 +49,12 @@ export function detectCommunityPluginMarket(layout, { profile = 'web', exists = 
   if (exists(manifestPath)) {
     try {
       const manifest = JSON.parse(read(manifestPath, 'utf8'))
-      for (const name of [
-        ...Object.keys(manifest?.dependencies ?? {}),
-        ...Object.keys(manifest?.optionalDependencies ?? {}),
-      ]) declared.add(name)
+      if (manifest?.dependencies) {
+        for (const name of Object.keys(manifest.dependencies)) declared.add(name)
+      }
+      if (manifest?.optionalDependencies) {
+        for (const name of Object.keys(manifest.optionalDependencies)) declared.add(name)
+      }
     } catch {}
   }
   const patchPath = path.join(profileDir, 'cordis.patch.yml')
@@ -70,15 +67,16 @@ export function detectCommunityPluginMarket(layout, { profile = 'web', exists = 
   if (exists(configPath)) {
     try { configText = read(configPath, 'utf8') } catch {}
   }
-  for (const name of COMMUNITY_PLUGIN_MARKET_PACKAGES) {
-    const installedPath = path.join(profileDir, 'node_modules', ...name.split('/'), 'package.json')
-    const present = declared.has(name)
+  for (const pkg of COMMUNITY_PACKAGE_META) {
+    const installedPath = path.join(profileDir, 'node_modules', ...pkg.segments, 'package.json')
+    const present = declared.has(pkg.name)
       || exists(installedPath)
-      || referencesCommunityMarketInYaml(configText, name)
-      || referencesCommunityMarketInYaml(patchText, name)
+      || (configText.length > 0 && pkg.referencePattern.test(configText))
+      || (patchText.length > 0 && pkg.referencePattern.test(patchText))
     if (!present) continue
-    if (isCommunityMarketDisabledInPatch(patchText, name) || isCommunityMarketDisabledInPatch(configText, name)) continue
-    return name
+    if ((patchText.length > 0 && pkg.disabledPattern.test(patchText))
+      || (configText.length > 0 && pkg.disabledPattern.test(configText))) continue
+    return pkg.name
   }
   return null
 }

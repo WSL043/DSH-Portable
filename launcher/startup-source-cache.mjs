@@ -170,7 +170,10 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
   const started = performance.now()
   const sources = new Map()
   const sourcesLower = IS_WINDOWS ? new Map() : null
+  const sourcesByUrl = new Map()
+  const parentInfoCache = new Map()
   const resolveCache = new Map()
+  const relativeResolveCache = new Map()
   const nestedOwners = new Set()
   const result = {
     status: 'skipped',
@@ -200,7 +203,10 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
     if (learn) { try { learn() } catch { /* the pack is an optimisation only */ } learn = null }
     sources.clear()
     sourcesLower?.clear()
+    sourcesByUrl.clear()
+    parentInfoCache.clear()
     resolveCache.clear()
+    relativeResolveCache.clear()
     nestedOwners.clear()
     result.resolveHookMs = Math.round(resolveHookAccMs)
     result.loadHookMs = Math.round(loadHookAccMs)
@@ -225,6 +231,18 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
         return `${canonicalPrefix}${filename.slice(resolvedPrefix.length)}`
       }
       return filename
+    }
+    const toCanonicalFilename = entryPath => (
+      IS_WINDOWS
+        ? `${canonicalPrefix}${entryPath.replaceAll('/', '\\')}`
+        : `${canonicalPrefix}${entryPath}`
+    )
+    const entryFileUrl = range => {
+      if (!range.fileUrl) {
+        range.fileUrl = pathToFileURL(range.filename).href
+        sourcesByUrl.set(range.fileUrl, range)
+      }
+      return range.fileUrl
     }
     const indexSource = (filename, entry) => {
       sources.set(filename, entry)
@@ -254,7 +272,7 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
       fromPack = true
       for (const entry of pack.entries) {
         recordNestedOwner(entry.path, nestedOwners)
-        const filename = path.resolve(canonicalRoot, ...entry.path.split('/'))
+        const filename = toCanonicalFilename(entry.path)
         indexSource(filename, { filename, offset: entry.offset, end: entry.end, format: entry.format })
         result.files++
         result.bytes += entry.end - entry.offset
@@ -278,7 +296,7 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
         if (entry.path.startsWith('app/node_modules/') && /\.(?:mjs|cjs|js|json)$/.test(entry.path)
           && !entry.path.split('/').some(part => part === '..' || part === '.')) {
           recordNestedOwner(entry.path, nestedOwners)
-          const filename = path.resolve(canonicalRoot, ...entry.path.split('/'))
+          const filename = toCanonicalFilename(entry.path)
           // Index byte ranges, then decode only modules actually requested. Eager decoding also loads unused
           // package-manager/tooling sources into V8.
           indexSource(filename, { filename, offset, end })
@@ -331,6 +349,32 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
       return undefined
     }
 
+    const getParentInfo = parentURL => {
+      let info = parentInfoCache.get(parentURL)
+      if (info !== undefined) return info
+      const parentFile = normalizeFilename(fileURLToPath(parentURL))
+      const insideAppModules = isInsideAppModules(parentFile)
+      info = insideAppModules
+        ? {
+            parentFile,
+            parentDir: path.dirname(parentFile),
+            insideAppModules: true,
+            owner: packageOwnerFor(parentFile),
+          }
+        : { parentFile, parentDir: '', insideAppModules: false, owner: null }
+      parentInfoCache.set(parentURL, info)
+      return info
+    }
+
+    const resolveRelativeCandidate = (parentDir, specifier) => {
+      if (specifier.startsWith('./') && !specifier.includes('/../') && !specifier.includes('/./') && !specifier.endsWith('/..') && !specifier.endsWith('/.')) {
+        return IS_WINDOWS
+          ? `${parentDir}\\${specifier.slice(2).replaceAll('/', '\\')}`
+          : `${parentDir}/${specifier.slice(2)}`
+      }
+      return path.resolve(parentDir, specifier)
+    }
+
     hook = registerHooks({
       resolve(specifier, context, nextResolve) {
         const begin = performance.now()
@@ -341,28 +385,38 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
           }
           const parentURL = context.parentURL
           if (parentURL && parentURL.startsWith('file:')) {
-            const parentFile = normalizeFilename(fileURLToPath(parentURL))
-            if (isInsideAppModules(parentFile) && !specifier.includes('?') && !specifier.includes('#')) {
+            const parentInfo = getParentInfo(parentURL)
+            if (parentInfo.insideAppModules && !specifier.includes('?') && !specifier.includes('#')) {
               const attributes = context.importAttributes
               if (specifier.startsWith('./') || specifier.startsWith('../')) {
                 if (isEmptyAttributes(attributes) || isOnlyJsonAttribute(attributes)) {
-                  const candidate = path.resolve(path.dirname(parentFile), specifier)
-                  const range = lookupSource(candidate)
-                  if (range !== undefined) {
-                    const format = extensionFormat(range.filename, range)
-                    if (format === 'module' || format === 'commonjs' || format === 'json') {
-                      result.resolveCacheHits++
-                      return {
-                        url: pathToFileURL(range.filename).href,
-                        format,
-                        importAttributes: attributes,
-                        shortCircuit: true,
-                      }
+                  const relKey = `${parentInfo.parentDir}\0${specifier}`
+                  let resolvedRel = relativeResolveCache.get(relKey)
+                  if (resolvedRel === undefined) {
+                    const candidate = resolveRelativeCandidate(parentInfo.parentDir, specifier)
+                    const range = lookupSource(candidate)
+                    if (range !== undefined) {
+                      const format = extensionFormat(range.filename, range)
+                      resolvedRel = (format === 'module' || format === 'commonjs' || format === 'json')
+                        ? { url: entryFileUrl(range), format }
+                        : null
+                    } else {
+                      resolvedRel = null
+                    }
+                    relativeResolveCache.set(relKey, resolvedRel)
+                  }
+                  if (resolvedRel !== null) {
+                    result.resolveCacheHits++
+                    return {
+                      url: resolvedRel.url,
+                      format: resolvedRel.format,
+                      importAttributes: attributes,
+                      shortCircuit: true,
                     }
                   }
                 }
               } else if (!specifier.startsWith('/') && !specifier.includes(':')) {
-                const owner = packageOwnerFor(parentFile)
+                const owner = parentInfo.owner
                 if (owner && !nestedOwners.has(owner)) {
                   const cacheKey = `${owner}\0${specifier}\0${conditionsKey(context.conditions)}\0${attributesKey(attributes)}`
                   const cached = resolveCache.get(cacheKey)
@@ -394,11 +448,16 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
         result.loadCalls++
         try {
           if (url.startsWith('file:') && hasStandardAttributes(context.importAttributes, context.format)) {
-            const filename = fileURLToPath(url)
+            let range = sourcesByUrl.get(url)
+            let filename = range?.filename
+            if (range === undefined) {
+              filename = fileURLToPath(url)
+              range = lookupSource(filename)
+              if (range !== undefined) sourcesByUrl.set(url, range)
+            }
             if (onModuleMilestone) {
               try { onModuleMilestone(filename) } catch {}
             }
-            const range = lookupSource(filename)
             const format = context.format ?? range?.format
             if (range !== undefined && (format === 'module' || format === 'commonjs' || format === 'json')) {
               // The gap between the import start and the first served module is loader work; the span

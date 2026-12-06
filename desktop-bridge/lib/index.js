@@ -25,7 +25,7 @@ function sameOrigin(request) {
   if (!origin) return true
   try {
     const url = new URL(origin)
-    return ['127.0.0.1', 'localhost', '::1'].includes(url.hostname) && url.host === request.headers.host
+    return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname.toLowerCase()) && url.host === request.headers.host
   } catch { return false }
 }
 
@@ -48,6 +48,9 @@ export function normalizeCustomUpdateMirror(value) {
   const trimmed = String(value ?? '').trim()
   if (!trimmed) return ''
   if (/\s/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace.')
+  if (/[?#]/.test(trimmed) || /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(trimmed)) {
+    throw new Error('Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.')
+  }
   let parsed
   try { parsed = new URL(trimmed) } catch {
     throw new Error('Custom update mirror must be a valid HTTPS URL.')
@@ -383,7 +386,7 @@ export function mountPortableRoutes(webServer, options = {}) {
     try {
       if (!dependencyCleanup) dependencyCleanup = import(pathToFileURL(path.join(root, 'launcher', 'store-maintenance.mjs')).href)
         .then(module => module.cleanPluginStores({ root, stateRoot,
-          baseStateRoot: process.env.DSH_PORTABLE_BASE_STATE_ROOT || stateRoot,
+          baseStateRoot,
           runtimeRoot: process.env.DSH_PORTABLE_RUNTIME_ROOT || root }))
         .finally(() => { dependencyCleanup = null })
       sendJson(response, 200, await dependencyCleanup)
@@ -533,37 +536,77 @@ function resolveMarketIndexCacheDir(options = {}) {
   return path.join(path.resolve(baseStateRoot), 'data', 'cache', 'market-indexes')
 }
 
+const MARKET_INDEX_CACHE_PATH_MEMO = new Map()
+
 function marketIndexCacheFile(cacheDir, url) {
+  const memoKey = `${cacheDir}\0${url}`
+  let filename = MARKET_INDEX_CACHE_PATH_MEMO.get(memoKey)
+  if (filename !== undefined) return filename
   const key = createHash('sha256').update(String(url)).digest('hex')
-  return path.join(cacheDir, `${key}.json`)
+  filename = path.join(cacheDir, `${key}.json`)
+  if (MARKET_INDEX_CACHE_PATH_MEMO.size >= 64) {
+    const oldest = MARKET_INDEX_CACHE_PATH_MEMO.keys().next().value
+    if (oldest !== undefined) MARKET_INDEX_CACHE_PATH_MEMO.delete(oldest)
+  }
+  MARKET_INDEX_CACHE_PATH_MEMO.set(memoKey, filename)
+  return filename
 }
 
-async function readMarketIndexCache(cacheDir, url, maxBytes) {
+const MARKET_INDEX_MEMORY_CACHE_LIMIT = 8
+
+function rememberMarketIndex(memoryCache, key, entry) {
+  if (!memoryCache) return
+  if (memoryCache.has(key)) memoryCache.delete(key)
+  memoryCache.set(key, entry)
+  if (memoryCache.size > MARKET_INDEX_MEMORY_CACHE_LIMIT) {
+    const oldest = memoryCache.keys().next().value
+    if (oldest !== undefined) memoryCache.delete(oldest)
+  }
+}
+
+async function readMarketIndexCache(cacheDir, url, maxBytes, memoryCache = null) {
   if (!cacheDir) return null
-  const filename = marketIndexCacheFile(cacheDir, url)
+  const key = String(url)
+  const filename = marketIndexCacheFile(cacheDir, key)
   try {
     const info = await stat(filename)
-    if (!info.isFile() || info.size <= 0 || info.size > Math.max(maxBytes, 16 * 1024 * 1024) + 1024 * 1024) return null
-    const parsed = JSON.parse(await readFile(filename, 'utf8'))
-    if (parsed?.schemaVersion !== 1 || parsed?.url !== String(url)
-      || !Number.isFinite(Number(parsed?.cachedAt))
-      || !parsed?.data || typeof parsed.data !== 'object') {
+    if (!info.isFile() || info.size <= 0 || info.size > Math.max(maxBytes, 16 * 1024 * 1024) + 1024 * 1024) {
+      memoryCache?.delete(key)
       return null
     }
-    return { cachedAt: Number(parsed.cachedAt), data: parsed.data }
+    const inMemory = memoryCache?.get(key)
+    if (inMemory && inMemory.mtimeMs === info.mtimeMs && inMemory.size === info.size) {
+      return { cachedAt: inMemory.cachedAt, data: inMemory.data }
+    }
+    const parsed = JSON.parse(await readFile(filename, 'utf8'))
+    if (parsed?.schemaVersion !== 1 || parsed?.url !== key
+      || !Number.isFinite(Number(parsed?.cachedAt))
+      || !parsed?.data || typeof parsed.data !== 'object') {
+      memoryCache?.delete(key)
+      return null
+    }
+    const entry = { cachedAt: Number(parsed.cachedAt), data: parsed.data, mtimeMs: info.mtimeMs, size: info.size }
+    rememberMarketIndex(memoryCache, key, entry)
+    return { cachedAt: entry.cachedAt, data: entry.data }
   } catch {
+    memoryCache?.delete(key)
     return null
   }
 }
 
-async function writeMarketIndexCache(cacheDir, url, data, now = Date.now()) {
+async function writeMarketIndexCache(cacheDir, url, data, now = Date.now(), memoryCache = null) {
   if (!cacheDir || !data || typeof data !== 'object') return
-  const filename = marketIndexCacheFile(cacheDir, url)
+  const key = String(url)
+  const filename = marketIndexCacheFile(cacheDir, key)
   const tempFile = `${filename}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   try {
     await mkdir(cacheDir, { recursive: true })
-    await writeFile(tempFile, JSON.stringify({ schemaVersion: 1, url: String(url), cachedAt: now, data }), 'utf8')
+    await writeFile(tempFile, JSON.stringify({ schemaVersion: 1, url: key, cachedAt: now, data }), 'utf8')
     await rename(tempFile, filename)
+    if (memoryCache) {
+      const info = await stat(filename)
+      rememberMarketIndex(memoryCache, key, { cachedAt: now, data, mtimeMs: info.mtimeMs, size: info.size })
+    }
   } catch {
     await rm(tempFile, { force: true }).catch(() => {})
   }
@@ -634,6 +677,7 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
   const originalFetchIndex = pluginMarket.fetchIndex
   const inFlightForeground = new Map()
   const inFlightBackground = new Map()
+  const memoryCache = new Map()
   let disposed = false
 
   async function fetchWithFallback(receiver, url, rest) {
@@ -660,7 +704,7 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
     if (disposed || !cacheDir || inFlightBackground.has(key) || inFlightForeground.has(key)) return
     const task = fetchWithFallback(receiver, url, rest)
       .then(fresh => {
-        if (!disposed) return writeMarketIndexCache(cacheDir, url, fresh, nowFn())
+        if (!disposed) return writeMarketIndexCache(cacheDir, url, fresh, nowFn(), memoryCache)
       })
       .catch(error => {
         if (!disposed) logger?.warn?.(`plugin-market background refresh skipped for ${url}: ${error?.message || error}`)
@@ -676,7 +720,7 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
     const key = String(url)
     const forceRefresh = Boolean(rest[0] && typeof rest[0] === 'object'
       && (rest[0].force === true || rest[0].forceRefresh === true || rest[0].bypassCache === true))
-    const cached = cacheDir ? await readMarketIndexCache(cacheDir, url, maxBytes) : null
+    const cached = cacheDir ? await readMarketIndexCache(cacheDir, url, maxBytes, memoryCache) : null
     if (!forceRefresh && cached) {
       const ageMs = Math.max(0, startedAt - cached.cachedAt)
       if (ageMs <= freshTtlMs) return cached.data
@@ -690,7 +734,7 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
     if (!pending) {
       pending = (async () => {
         const fresh = await fetchWithFallback(this, url, rest)
-        if (cacheDir && !disposed) await writeMarketIndexCache(cacheDir, url, fresh, nowFn())
+        if (cacheDir && !disposed) await writeMarketIndexCache(cacheDir, url, fresh, nowFn(), memoryCache)
         return fresh
       })().finally(() => { inFlightForeground.delete(key) })
       inFlightForeground.set(key, pending)
@@ -717,6 +761,7 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
     disposed = true
     inFlightForeground.clear()
     inFlightBackground.clear()
+    memoryCache.clear()
     if (pluginMarket.fetchIndex === wrappedFetchIndex) pluginMarket.fetchIndex = originalFetchIndex
     if (raisedTimeout && config?.fetchTimeoutMs === targetTimeout) {
       try { config.fetchTimeoutMs = defaultTimeout } catch {}

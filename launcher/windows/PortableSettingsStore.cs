@@ -86,6 +86,13 @@ namespace DshPortable
                 error = "Custom update mirror must not contain whitespace.";
                 return false;
             }
+            if (trimmed.IndexOf('?') >= 0 || trimmed.IndexOf('#') >= 0
+                || Regex.IsMatch(trimmed, "^[a-z][a-z0-9+.-]*://[^/]*@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            {
+                normalized = String.Empty;
+                error = "Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.";
+                return false;
+            }
             Uri parsed;
             if (!Uri.TryCreate(trimmed, UriKind.Absolute, out parsed) || !IsAllowedMirrorUri(parsed))
             {

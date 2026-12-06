@@ -30,6 +30,10 @@ export function isLoopbackHttpUrl(value) {
 export function normalizeCustomUpdateMirror(value) {
   const trimmed = String(value ?? '').trim()
   if (!trimmed) return ''
+  if (/\s/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace.')
+  if (/[?#]/.test(trimmed) || /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(trimmed)) {
+    throw new Error('Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.')
+  }
   let parsed
   try { parsed = new URL(trimmed) } catch {
     throw new Error('Custom update mirror must be a valid HTTPS URL.')
@@ -37,7 +41,6 @@ export function normalizeCustomUpdateMirror(value) {
   if ((parsed.protocol !== 'https:' && !isLoopbackHttpUrl(parsed)) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error('Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.')
   }
-  if (/\s/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace.')
   return parsed.href.endsWith('/') ? parsed.href : `${parsed.href}/`
 }
 

@@ -201,15 +201,9 @@ namespace DshPortableBootstrap
         {
             List<string> routes = new List<string>();
             string customMirror = UpdateMirrors.ReadCustomMirrorFromSettings(ResolveProductStateRoot());
-            if (!String.IsNullOrEmpty(url) && url.StartsWith("https://github.com/WSL043/DSH-Portable", StringComparison.Ordinal))
+            foreach (string route in UpdateMirrors.CustomOrEnvRoutesFor(url, customMirror))
             {
-                foreach (string prefix in PortableSettingsStore.ResolveCustomOrEnvMirrorPrefixes(
-                    Environment.GetEnvironmentVariable("DSH_PORTABLE_UPDATE_MIRRORS"),
-                    customMirror))
-                {
-                    string route = prefix + url;
-                    if (!routes.Contains(route)) routes.Add(route);
-                }
+                if (!routes.Contains(route)) routes.Add(route);
             }
             if (!routes.Contains(url)) routes.Add(url);
             foreach (string fallback in UpdateMirrors.RoutesFor(url, customMirror))

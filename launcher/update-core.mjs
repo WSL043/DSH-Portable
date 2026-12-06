@@ -55,24 +55,60 @@ export function defaultProductUpdateIndexUrl(releaseChannel = 'stable', platform
   return `https://github.com/WSL043/DSH-Portable/releases/download/update-channel-${channel}/portable-index-${platformUpdateKey(platform, arch)}.json`
 }
 
+const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+const PORTABLE_PREVIEW_PATTERN = /^rc\.(\d+)-portable\.(\d+)$/
+const NUMERIC_ID_PATTERN = /^\d+$/
+const SEMVER_CACHE = new Map()
+const SEMVER_CACHE_LIMIT = 2048
+
+function parsePrereleasePart(raw) {
+  if (!NUMERIC_ID_PATTERN.test(raw)) return { raw, isNumeric: false, num: 0, big: null }
+  if (raw.length <= 15) return { raw, isNumeric: true, num: Number(raw), big: null }
+  return { raw, isNumeric: true, num: 0, big: BigInt(raw) }
+}
+
 function parseSemanticVersion(value) {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(String(value ?? ''))
+  const key = String(value ?? '')
+  const cached = SEMVER_CACHE.get(key)
+  if (cached !== undefined) return cached
+  const match = SEMVER_PATTERN.exec(key)
   if (!match) throw new Error(`${value} is not a valid semantic version.`)
-  const portablePreview = /^rc\.(\d+)-portable\.(\d+)$/.exec(match[4] ?? '')
-  return {
-    core: match.slice(1, 4).map(Number),
-    prerelease: portablePreview
-      ? ['rc', portablePreview[1], 'portable', portablePreview[2]]
-      : match[4] ? match[4].split('.') : null,
+  const portablePreview = match[4] ? PORTABLE_PREVIEW_PATTERN.exec(match[4]) : null
+  const rawPrerelease = portablePreview
+    ? ['rc', portablePreview[1], 'portable', portablePreview[2]]
+    : match[4] ? match[4].split('.') : null
+  const parsed = {
+    major: match[1].length <= 15 ? Number(match[1]) : BigInt(match[1]),
+    minor: match[2].length <= 15 ? Number(match[2]) : BigInt(match[2]),
+    patch: match[3].length <= 15 ? Number(match[3]) : BigInt(match[3]),
+    prerelease: rawPrerelease ? rawPrerelease.map(parsePrereleasePart) : null,
   }
+  if (SEMVER_CACHE.size >= SEMVER_CACHE_LIMIT) {
+    const oldest = SEMVER_CACHE.keys().next().value
+    if (oldest !== undefined) SEMVER_CACHE.delete(oldest)
+  }
+  SEMVER_CACHE.set(key, parsed)
+  return parsed
+}
+
+function compareCorePart(left, right) {
+  if (typeof left === typeof right) return left === right ? 0 : left < right ? -1 : 1
+  const a = BigInt(left)
+  const b = BigInt(right)
+  return a === b ? 0 : a < b ? -1 : 1
 }
 
 function compareIdentifier(left, right) {
-  const leftNumeric = /^\d+$/.test(left)
-  const rightNumeric = /^\d+$/.test(right)
-  if (leftNumeric && rightNumeric) return Number(left) === Number(right) ? 0 : Number(left) < Number(right) ? -1 : 1
-  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1
-  return left === right ? 0 : left < right ? -1 : 1
+  if (left.isNumeric && right.isNumeric) {
+    if (left.big === null && right.big === null) {
+      return left.num === right.num ? 0 : left.num < right.num ? -1 : 1
+    }
+    const a = left.big ?? BigInt(left.num)
+    const b = right.big ?? BigInt(right.num)
+    return a === b ? 0 : a < b ? -1 : 1
+  }
+  if (left.isNumeric !== right.isNumeric) return left.isNumeric ? -1 : 1
+  return left.raw === right.raw ? 0 : left.raw < right.raw ? -1 : 1
 }
 
 // The cores offered to users: the newest five versions, where at least two are release candidates or finals. Alphas
@@ -98,22 +134,26 @@ export function coreWindow(items, versionOf = item => item) {
 
 export function comparePortableVersions(leftValue, rightValue) {
   const left = parseSemanticVersion(leftValue)
+  if (leftValue === rightValue) return 0
   const right = parseSemanticVersion(rightValue)
-  for (let index = 0; index < 3; index += 1) {
-    if (left.core[index] !== right.core[index]) return left.core[index] < right.core[index] ? -1 : 1
+  const maj = compareCorePart(left.major, right.major)
+  if (maj) return maj
+  const min = compareCorePart(left.minor, right.minor)
+  if (min) return min
+  const pat = compareCorePart(left.patch, right.patch)
+  if (pat) return pat
+  const leftPre = left.prerelease
+  const rightPre = right.prerelease
+  if (!leftPre || !rightPre) {
+    if (!leftPre && !rightPre) return 0
+    return leftPre ? -1 : 1
   }
-  if (!left.prerelease || !right.prerelease) {
-    if (!left.prerelease && !right.prerelease) return 0
-    return left.prerelease ? -1 : 1
-  }
-  const length = Math.max(left.prerelease.length, right.prerelease.length)
-  for (let index = 0; index < length; index += 1) {
-    if (left.prerelease[index] === undefined) return -1
-    if (right.prerelease[index] === undefined) return 1
-    const compared = compareIdentifier(left.prerelease[index], right.prerelease[index])
+  const minLen = leftPre.length < rightPre.length ? leftPre.length : rightPre.length
+  for (let index = 0; index < minLen; index += 1) {
+    const compared = compareIdentifier(leftPre[index], rightPre[index])
     if (compared) return compared
   }
-  return 0
+  return leftPre.length === rightPre.length ? 0 : leftPre.length < rightPre.length ? -1 : 1
 }
 
 function assertManifestShape(manifest) {
