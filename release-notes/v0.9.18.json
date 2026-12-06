@@ -1,0 +1,41 @@
+{
+  "version": "0.9.18",
+  "zh": {
+    "summary": "彻底修复设置项重开被重置、切换旧内核丢新开关、C 盘 WebView 残留与发现页索引超时问题，统一三平台自定义镜像路由，并完成启动器模块化重构与 1.x 架构规划。",
+    "highlights": [
+      "修复 Windows 窗口保存设置时覆盖丢失「在便携目录中保存缓存」与「自定义更新镜像」的问题，引入跨进程 Mutex 保护的原子合并写入（PortableSettingsStore，#285）。",
+      "为 0.2.2-rc.5 等旧版内核增加外壳级设置注入层，切换到旧内核时仍可正常显示与保存新版便携设置项，且在新版内核上不重复渲染（#285）。",
+      "统一全链路 baseStateRoot / envStateRoot 解析并新增按实例隔离的退役 WebView2 目录回收逻辑，避免泄露至 C 盘且严格不触碰其他便携目录实例（#285）。",
+      "将内置发现页索引（awesome-index.json，约 9.8 MB）默认拉取超时从 15 秒提升至 60 秒，并修复超时错误对象只读属性导致的诊断异常（#285）。",
+      "统一 Windows / macOS / Linux 三平台自定义更新镜像转发与清空重置逻辑，加固离线同契约保核升级的组件元数据一致性（#284）。",
+      "细化 official-dsh-import 启动子阶段耗时埋点并优化启动源码缓存解析（#274），同步完成 Windows 更新器模块化拆分、原生 WebView2 GUI 真机验收脚本与 1.x 架构路线图（docs/architecture-1x.md）。"
+    ],
+    "upgradeNotes": [
+      "支持从 0.9.17 及更早的 0.9.x 便携版原地更新，并保留现有数据、插件与已选内核（保持 Contract 4 兼容）。"
+    ],
+    "acknowledgements": [
+      "感谢 @a4you2163 在 v0.9.17 实测后及时反馈设置重置、旧内核开关消失、C 盘残留与发现页超时问题（#285）。",
+      "感谢 @Ethternet 持续跟进自定义更新镜像与离线保核升级体验（#284）。",
+      "感谢 @ArtificialAngels 推动启动导入阶段可观测性与缓存优化（#274）。"
+    ]
+  },
+  "en": {
+    "summary": "Fixes settings reset on reopen, missing settings controls on older cores, C-drive WebView cache leakage, and Discover index timeouts; unifies custom mirror routing across all platforms; and completes modular refactoring plus 1.x architecture planning.",
+    "highlights": [
+      "Fixes Windows launcher settings overwrites that dropped keepCacheInPortableFolder and customUpdateMirror on reopen by introducing cross-process mutex-protected read-merge-write persistence (PortableSettingsStore, #285).",
+      "Adds a Contract-4-safe shell settings overlay so legacy core capsules such as 0.2.2-rc.5 still render and persist portable cache and custom mirror controls without duplicating them on newer cores (#285).",
+      "Unifies baseStateRoot vs. envStateRoot resolution across launcher and maintenance modules and adds instance-scoped GC for retired %LOCALAPPDATA% WebView2 directories with fail-closed process and junction guards (#285).",
+      "Raises the default Discover index (awesome-index.json, ~9.8 MB) fetch timeout from 15s to 60s and safely wraps read-only DOMException/TimeoutError diagnostics (#285).",
+      "Aligns custom update mirror forwarding and mid-session clearing across Windows, macOS, and Linux launchers, and hardens offline same-contract core preservation metadata consistency (#284).",
+      "Instruments official-dsh-import subphases and optimizes startup source-cache resolution (#274), alongside modularizing DSH-Bootstrap/update-stages, adding native WebView2 GUI E2E acceptance, and publishing docs/architecture-1x.md."
+    ],
+    "upgradeNotes": [
+      "Upgrades in place from 0.9.17 and earlier 0.9.x portable packages while preserving user data, plugins, and the selected core (Contract 4 compatible)."
+    ],
+    "acknowledgements": [
+      "Thanks to @a4you2163 for testing v0.9.17 and reporting settings resets, legacy-core UI gaps, C-drive WebView residue, and Discover timeouts (#285).",
+      "Thanks to @Ethternet for continued feedback on custom update mirrors and offline core preservation (#284).",
+      "Thanks to @ArtificialAngels for driving startup import instrumentation and source-cache improvements (#274)."
+    ]
+  }
+}
