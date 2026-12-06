@@ -60,8 +60,9 @@ function Read-BoundedHttpText([string]$Url) {
 
 function Assert-Candidate($Candidate) {
     if ($Candidate.version -notmatch '^\d+\.\d+\.\d+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?$') { throw 'Unsupported official version' }
+    $rawUrl = [string]$Candidate.installerUrl
     $uri = $null
-    if (-not [Uri]::TryCreate([string]$Candidate.installerUrl, [UriKind]::Absolute, [ref]$uri) -or $uri.UserInfo -or -not $uri.AbsolutePath.StartsWith($script:OfficialInstallerPrefix, [StringComparison]::Ordinal)) { throw 'Untrusted installer URL' }
+    if ($rawUrl.IndexOf('?') -ge 0 -or $rawUrl.IndexOf('#') -ge 0 -or $rawUrl -match '^[a-z][a-z0-9+.-]*://[^/]*@' -or -not [Uri]::TryCreate($rawUrl, [UriKind]::Absolute, [ref]$uri) -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or -not $uri.AbsolutePath.StartsWith($script:OfficialInstallerPrefix, [StringComparison]::Ordinal)) { throw 'Untrusted installer URL' }
     $officialUrl = $uri.Scheme -ceq 'https' -and $uri.Host -ceq 'download.deepseek.com' -and $uri.Port -eq 443
     $testLocalUrl = $env:DSH_PORTABLE_TEST_ALLOW_LOCAL_INSTALLER -ceq '1' -and $uri.Scheme -ceq 'http' -and $uri.Host -ceq '127.0.0.1' -and $uri.Port -gt 0
     if (-not $officialUrl -and -not $testLocalUrl) { throw 'Untrusted installer URL' }
@@ -113,14 +114,17 @@ function Get-AcceptedIndexCandidate($Index, [string]$RequestedVersion) {
 function Get-LatestAcceptedIndexCandidate($Index) {
     if ($null -eq $Index.versions -or $Index.versions.Count -lt 1 -or $Index.versions.Count -gt 100) { throw 'Accepted index has an invalid versions list' }
     $seen = @{}
+    $best = $null
     foreach ($entry in $Index.versions) {
         Assert-Candidate $entry
         $version = [string]$entry.version
         if ($seen.ContainsKey($version)) { throw 'Accepted index contains duplicate versions' }
         $seen[$version] = $true
+        if ($null -eq $best -or (Compare-OfficialVersion $version ([string]$best.version)) -gt 0) {
+            $best = $entry
+        }
     }
-    # The channel builder emits the bounded list in semver ascending order.
-    return $Index.versions[$Index.versions.Count - 1]
+    return $best
 }
 
 # Preserve Get-FileHash -LiteralPath semantics while coalescing large-file reads.
@@ -276,24 +280,40 @@ function Get-VersionRetentionPlan([string[]]$VersionNames, [string]$Current, [st
 function Get-PortablePayloadTreeHash([string]$Path) {
     Assert-PlainPath $Path
     $root = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'Payload directory is missing' }
-    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    if (-not [IO.Directory]::Exists($root)) { throw 'Payload directory is missing' }
+    $prefix = $root + '\'
+    $prefixLen = $prefix.Length
+    $pending = New-Object 'System.Collections.Generic.Stack[IO.DirectoryInfo]'
     $records = New-Object 'System.Collections.Generic.List[string]'
-    $pending.Push($root)
-    while ($pending.Count) {
-        foreach ($entry in Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) {
-            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Payload inventory encountered a reparse point' }
-            if (-not $entry.FullName.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Payload inventory escaped its directory' }
-            $relative = $entry.FullName.Substring($root.Length + 1).Replace('\', '/')
-            if ($entry.PSIsContainer) { $records.Add('d|' + $relative); $pending.Push($entry.FullName) }
-            else { $records.Add('f|' + $relative + '|' + (Get-PortableFileDigest $entry.FullName 'SHA256')) }
-        }
-    }
-    $lines = $records.ToArray()
-    [Array]::Sort($lines, [StringComparer]::Ordinal)
+    $pending.Push([IO.DirectoryInfo]::new($root))
     $sha = [Security.Cryptography.SHA256]::Create()
-    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([String]::Join("`n", $lines)))).Replace('-', '').ToLowerInvariant() }
-    finally { $sha.Dispose() }
+    try {
+        while ($pending.Count -gt 0) {
+            $dirInfo = $pending.Pop()
+            foreach ($entry in $dirInfo.EnumerateFileSystemInfos()) {
+                $attrs = $entry.Attributes
+                if ($attrs -band [IO.FileAttributes]::ReparsePoint) { throw 'Payload inventory encountered a reparse point' }
+                $fullName = $entry.FullName
+                if (-not $fullName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Payload inventory escaped its directory' }
+                $relative = $fullName.Substring($prefixLen).Replace('\', '/')
+                if ($attrs -band [IO.FileAttributes]::Directory) {
+                    $records.Add('d|' + $relative)
+                    $pending.Push([IO.DirectoryInfo]$entry)
+                } else {
+                    $fileInfo = [IO.FileInfo]$entry
+                    $bufSize = if ($fileInfo.Length -ge 1048576) { 1048576 } else { 4096 }
+                    $stream = [IO.FileStream]::new($fullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, $bufSize, [IO.FileOptions]::SequentialScan)
+                    try {
+                        $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+                    } finally { $stream.Dispose() }
+                    $records.Add('f|' + $relative + '|' + $digest)
+                }
+            }
+        }
+        $lines = $records.ToArray()
+        [Array]::Sort($lines, [StringComparer]::Ordinal)
+        return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([String]::Join("`n", $lines)))).Replace('-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
 }
 
 function Remove-OwnedOlderPayloads([string]$AppRoot, [string]$ReceiptRoot, [string]$Current, [string]$Previous) {

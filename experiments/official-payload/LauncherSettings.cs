@@ -15,8 +15,14 @@ using System.Web.Script.Serialization;
 internal static class LauncherSettings {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly object Sync = new object();
-    private static readonly Regex EnvIdPattern = new Regex(@"^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$", RegexOptions.CultureInvariant);
-    private static readonly Regex ReservedDevicePattern = new Regex(@"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex EnvIdPattern = new Regex(@"^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex ReservedDevicePattern = new Regex(@"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex WhitespacePattern = new Regex(@"\s", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex AuthorityAtPattern = new Regex(@"^[a-z][a-z0-9+.-]*://[^/]*@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static string _cachedFile;
+    private static long _cachedTicks = -1;
+    private static long _cachedLength = -1;
+    private static Snapshot _cachedSnapshot;
 
     internal sealed class Snapshot {
         public string ActiveEnvironment = "default";
@@ -76,9 +82,14 @@ internal static class LauncherSettings {
             error = null;
             return true;
         }
-        if (Regex.IsMatch(trimmed, @"\s", RegexOptions.CultureInvariant)) {
+        if (WhitespacePattern.IsMatch(trimmed)) {
             normalized = String.Empty;
             error = "Custom update mirror must not contain whitespace.";
+            return false;
+        }
+        if (trimmed.IndexOf('?') >= 0 || trimmed.IndexOf('#') >= 0 || AuthorityAtPattern.IsMatch(trimmed)) {
+            normalized = String.Empty;
+            error = "Custom update mirror must be an HTTPS or loopback HTTP URL without credentials, query, or fragment.";
             return false;
         }
         Uri parsed;
@@ -145,8 +156,46 @@ internal static class LauncherSettings {
         }
     }
 
+    private static Snapshot CloneSnapshot(Snapshot src) {
+        return new Snapshot {
+            ActiveEnvironment = src.ActiveEnvironment,
+            CustomUpdateMirror = src.CustomUpdateMirror,
+            UpdateChannel = src.UpdateChannel,
+            UpdateCheckEnabled = src.UpdateCheckEnabled,
+            CloseBehavior = src.CloseBehavior,
+            ProxyMode = src.ProxyMode,
+            ProxyUrl = src.ProxyUrl,
+        };
+    }
+
     internal static Snapshot Load(string root) {
-        Dictionary<string, object> raw = ReadRaw(root);
+        string file = SettingsFilePath(root);
+        try {
+            if (File.Exists(file)) {
+                var info = new FileInfo(file);
+                long ticks = info.LastWriteTimeUtc.Ticks;
+                long len = info.Length;
+                lock (Sync) {
+                    if (_cachedSnapshot != null
+                        && String.Equals(_cachedFile, file, StringComparison.OrdinalIgnoreCase)
+                        && _cachedTicks == ticks && _cachedLength == len) {
+                        return CloneSnapshot(_cachedSnapshot);
+                    }
+                }
+                Snapshot fresh = ParseSnapshot(ReadRaw(root));
+                lock (Sync) {
+                    _cachedFile = file;
+                    _cachedTicks = ticks;
+                    _cachedLength = len;
+                    _cachedSnapshot = fresh;
+                }
+                return CloneSnapshot(fresh);
+            }
+        } catch { }
+        return ParseSnapshot(ReadRaw(root));
+    }
+
+    private static Snapshot ParseSnapshot(Dictionary<string, object> raw) {
         var snap = new Snapshot();
         object val;
         if (raw.TryGetValue("activeEnvironment", out val) && val is string && IsValidEnvironmentId(((string)val).Trim().ToLowerInvariant()))
@@ -205,6 +254,7 @@ internal static class LauncherSettings {
                     } finally {
                         try { if (File.Exists(temp)) File.Delete(temp); } catch { }
                     }
+                    _cachedSnapshot = null;
                     return settings;
                 } finally {
                     if (acquired) {

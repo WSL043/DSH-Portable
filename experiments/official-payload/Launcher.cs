@@ -647,11 +647,18 @@ internal static class PortableLauncher {
             if (File.Exists(file)) File.Replace(temp, file, null); else File.Move(temp, file);
         } finally { if (File.Exists(temp)) File.Delete(temp); }
     }
+    private static readonly HashSet<string> VerifiedAncestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private static void CheckPath(string path) {
-        for (string current = Path.GetFullPath(path); !String.IsNullOrEmpty(current); current = Path.GetDirectoryName(current)) {
+        string full = Path.GetFullPath(path);
+        bool leaf = true;
+        for (string current = full; !String.IsNullOrEmpty(current); current = Path.GetDirectoryName(current)) {
+            if (!leaf && VerifiedAncestors.Contains(current)) break;
             try {
-                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Redirected portable path is not supported: " + current);
+                FileAttributes attrs = File.GetAttributes(current);
+                if ((attrs & FileAttributes.ReparsePoint) != 0) throw new IOException("Redirected portable path is not supported: " + current);
+                if (!leaf && (attrs & FileAttributes.Directory) != 0 && VerifiedAncestors.Count < 256) VerifiedAncestors.Add(current);
             } catch (FileNotFoundException) { } catch (DirectoryNotFoundException) { }
+            leaf = false;
         }
     }
     private static void CheckDirectoryPaths(params string[] paths) {
