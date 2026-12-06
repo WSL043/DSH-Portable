@@ -8,6 +8,7 @@ import { assessHealth } from '../experiments/official-payload/launcher/state.mjs
 import { windowsPowerShell } from './helpers/windows-powershell.mjs';
 
 const repository = resolve(import.meta.dirname, '..');
+const settingsSource = join(repository, 'experiments/official-payload/LauncherSettings.cs');
 const powershell = process.platform === 'win32' ? windowsPowerShell() : null;
 const quote = value => `'${value.replaceAll("'", "''")}'`;
 const ps = source => execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from("$ProgressPreference='SilentlyContinue';" + source, 'utf16le').toString('base64')], {
@@ -124,7 +125,7 @@ test('compiled pure launcher rejects redirected data before any creation and pre
       const output = ps(`
         $ErrorActionPreference='Stop'; $fixture=${quote(registryRoot)}; $root=$fixture+'\\dsh'
         if([Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($fixture)){throw 'Registry fixture already exists'}
-        & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Management.dll ${quote('/out:' + fixtureExe)} ${quote(fixtureSource)}
+        & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Management.dll ${quote('/out:' + fixtureExe)} ${quote(fixtureSource)} ${quote(settingsSource)}
         if($LASTEXITCODE -ne 0){throw 'Protocol fixture compilation failed'}
         $type=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes(${quote(fixtureExe)})).GetType('PortableLauncher'); $flags=[Reflection.BindingFlags]'NonPublic,Static'
         function Write-Value([string]$path,[string]$name,$value,[Microsoft.Win32.RegistryValueKind]$kind) {
@@ -248,7 +249,7 @@ test('compiled health rollback preserves failed payloads and refuses an incomple
         } finally {$child.Dispose()}
       }
 
-      Compile-Health @('/nologo','/target:winexe','/platform:x64','/optimize+','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Management.dll',${quote('/out:' + fixtureExe)},${quote(fixtureSource)})
+      Compile-Health @('/nologo','/target:winexe','/platform:x64','/optimize+','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Management.dll',${quote('/out:' + fixtureExe)},${quote(fixtureSource)},${quote(settingsSource)})
       $type=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes(${quote(fixtureExe)})).GetType('PortableLauncher'); $flags=[Reflection.BindingFlags]'NonPublic,Static'
       $results=@()
       try {
@@ -353,7 +354,7 @@ exit 0
     const output = ps(`
       $ErrorActionPreference='Stop'
       $compiler=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-      & $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Management.dll ${quote('/out:' + launcher)} ${quote(source)}
+      & $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Management.dll ${quote('/out:' + launcher)} ${quote(source)} ${quote(settingsSource)}
       if($LASTEXITCODE -ne 0){throw 'Maintenance launcher compilation failed'}
       $fixtures=Get-Content -LiteralPath ${quote(input)} -Raw -Encoding UTF8 | ConvertFrom-Json
       $results=@()

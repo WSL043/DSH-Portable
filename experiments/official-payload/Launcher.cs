@@ -669,7 +669,7 @@ internal static class PortableLauncher {
         }
     }
     private static void CheckDataDirectories() {
-        CheckDirectoryPaths(BaseDataRoot, LauncherData, DataRoot, Path.Combine(DataRoot, "electron"),
+        CheckDirectoryPaths(BaseDataRoot ?? DataRoot, LauncherData, DataRoot, Path.Combine(DataRoot, "electron"),
             Path.Combine(DataRoot, "dsh-home"), Path.Combine(DataRoot, "agents"), Path.Combine(DataRoot, "cache", "native-addons"));
     }
     private static bool HasOwnedProcesses(string appRoot, bool onError = true) {
