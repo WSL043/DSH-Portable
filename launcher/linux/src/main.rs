@@ -754,7 +754,10 @@ fn save_launcher_preferences(layout: &ProductLayout, message: &Value) -> Result<
             object.insert(key.to_owned(), field.clone());
         }
     }
-    if let Some(keep_cache) = message.get("keepCacheInPortableFolder").and_then(Value::as_bool) {
+    if let Some(keep_cache) = message
+        .get("keepCacheInPortableFolder")
+        .and_then(Value::as_bool)
+    {
         object.insert(
             "keepCacheInPortableFolder".to_owned(),
             Value::Bool(keep_cache),
@@ -762,7 +765,10 @@ fn save_launcher_preferences(layout: &ProductLayout, message: &Value) -> Result<
     }
     if let Some(mirror_field) = message.get("customUpdateMirror") {
         if mirror_field.is_null() {
-            object.insert("customUpdateMirror".to_owned(), Value::String(String::new()));
+            object.insert(
+                "customUpdateMirror".to_owned(),
+                Value::String(String::new()),
+            );
         } else if let Some(raw_mirror) = mirror_field.as_str() {
             if let Some(normalized) = normalize_custom_update_mirror(raw_mirror) {
                 object.insert("customUpdateMirror".to_owned(), Value::String(normalized));
