@@ -177,7 +177,7 @@ test('custom loopback HTTP mirror runs before github.com when preferMirrors is a
     root,
     baseStateRoot,
     stateRoot: envStateRoot,
-    platform: 'win32',
+    platform: process.platform,
     productUpdateCheckCache: path.join(baseStateRoot, 'data', 'runtime', 'update-check.json'),
     engineUpdateCheckCache: path.join(baseStateRoot, 'data', 'runtime', 'engine-update-check.json'),
     launchLock: path.join(envStateRoot, 'data', 'runtime', 'launcher.lock'),
