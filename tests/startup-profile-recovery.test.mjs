@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, cp, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import os from 'node:os'
@@ -139,7 +139,8 @@ test('the Windows recovery CLI refuses to change startup bundles while its backe
   const { layout, manifestFile } = await fixture(t)
   await cp(new URL('../launcher/', import.meta.url), path.join(layout.root, 'launcher'), { recursive: true })
   await mkdir(path.dirname(layout.nodeExe), { recursive: true })
-  await link(process.execPath, layout.nodeExe)
+  try { await link(process.execPath, layout.nodeExe) }
+  catch (error) { if (error?.code === 'EXDEV') await copyFile(process.execPath, layout.nodeExe); else throw error }
   await writeFile(layout.hostBin, 'setInterval(() => {}, 1000)')
   await mkdir(path.dirname(layout.dshBin), { recursive: true })
   await writeFile(layout.dshBin, 'fixture')

@@ -1151,3 +1151,251 @@ test('a refused Beta or stable move drops the update cache, and a failed update 
   const client = await readFile(new URL('../app/vendor/dsh-portable-plugin-market/src/client/PluginUpdates.tsx', import.meta.url), 'utf8')
   assert.ok(client.includes('setTimeout(() => { void check(true) }, 0)'))
 })
+
+test('desktop bridge emits legacy-overlay field markers, admits loopback HTTP mirrors, and forwards baseStateRoot on storage cleanup', async (t) => {
+  const [clientSource, bridgeIndex] = await Promise.all([
+    read('desktop-bridge/lib/client.js'),
+    import('../desktop-bridge/lib/index.js'),
+  ])
+
+  assert.match(clientSource, /'data-dsh-portable-field':\s*key/)
+  assert.match(clientSource, /booleanRow\('keepCacheInPortableFolder'/)
+  assert.match(clientSource, /'data-dsh-portable-field':\s*'customUpdateMirror'/)
+
+  assert.equal(bridgeIndex.normalizeCustomUpdateMirror(''), '')
+  assert.equal(bridgeIndex.normalizeCustomUpdateMirror('https://mirror.example/prefix'), 'https://mirror.example/prefix/')
+  assert.equal(bridgeIndex.normalizeCustomUpdateMirror('http://127.0.0.1:8080/mirror'), 'http://127.0.0.1:8080/mirror/')
+  assert.equal(bridgeIndex.normalizeCustomUpdateMirror('http://localhost:9000'), 'http://localhost:9000/')
+  assert.equal(bridgeIndex.normalizeCustomUpdateMirror('http://[::1]:8443/prefix'), 'http://[::1]:8443/prefix/')
+  assert.throws(() => bridgeIndex.normalizeCustomUpdateMirror('http://insecure.example/'), /HTTPS/)
+  assert.throws(() => bridgeIndex.normalizeCustomUpdateMirror('http://user:pass@127.0.0.1:8080/'), /HTTPS/)
+  assert.throws(() => bridgeIndex.normalizeCustomUpdateMirror('http://127.0.0.1:8080/?q=1'), /HTTPS/)
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-bridge-parity-'))
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+  const envRoot = path.join(tempRoot, 'environments', 'dev')
+  await mkdir(path.join(tempRoot, 'data'), { recursive: true })
+  await mkdir(path.join(tempRoot, 'launcher'), { recursive: true })
+  await writeFile(path.join(tempRoot, 'data', 'launcher-settings.json'), JSON.stringify({ preferredCore: '0.2.2-rc.5' }))
+  await writeFile(path.join(tempRoot, 'launcher', 'storage-maintenance.mjs'), `
+    export async function cleanRetainedStorage(context) {
+      return { complete: true, runtimes: 0, webviews: 0, logs: 0, context }
+    }
+  `)
+  const routes = new Map()
+  const dispose = bridgeIndex.mountPortableRoutes(
+    { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } },
+    { root: tempRoot, stateRoot: envRoot, baseStateRoot: tempRoot, environmentId: 'dev' },
+  )
+  t.after(dispose)
+
+  const makeResponse = () => ({
+    status: 0,
+    body: '',
+    writeHead(status) { this.status = status },
+    end(payload = '') { this.body = payload },
+    json() { return JSON.parse(this.body) },
+  })
+  const makeRequest = (method, body = null) => ({
+    method,
+    headers: { host: '127.0.0.1:3080', origin: 'http://127.0.0.1:3080' },
+    socket: { remoteAddress: '127.0.0.1' },
+    async *[Symbol.asyncIterator]() {
+      if (body !== null) yield Buffer.from(JSON.stringify(body))
+    },
+  })
+
+  const postOk = makeResponse()
+  await routes.get('/dsh-portable/settings').handler(makeRequest('POST', {
+    keepCacheInPortableFolder: true,
+    customUpdateMirror: 'http://127.0.0.1:8765/gh',
+  }), postOk)
+  assert.equal(postOk.status, 200)
+  assert.equal(postOk.json().settings.keepCacheInPortableFolder, true)
+  assert.equal(postOk.json().settings.customUpdateMirror, 'http://127.0.0.1:8765/gh/')
+  assert.equal(postOk.json().settings.preferredCore, '0.2.2-rc.5')
+
+  const persisted = JSON.parse(await readFile(path.join(tempRoot, 'data', 'launcher-settings.json'), 'utf8'))
+  assert.equal(persisted.keepCacheInPortableFolder, true)
+  assert.equal(persisted.customUpdateMirror, 'http://127.0.0.1:8765/gh/')
+  assert.equal(persisted.preferredCore, '0.2.2-rc.5')
+
+  const postRejected = makeResponse()
+  await routes.get('/dsh-portable/settings').handler(makeRequest('POST', {
+    customUpdateMirror: 'http://insecure.example/mirror',
+  }), postRejected)
+  assert.equal(postRejected.status, 400)
+
+  const cleanRes = makeResponse()
+  await routes.get('/dsh-portable/storage-clean').handler(makeRequest('POST'), cleanRes)
+  assert.equal(cleanRes.status, 200)
+  assert.equal(cleanRes.json().context.stateRoot, envRoot)
+  assert.equal(cleanRes.json().context.baseStateRoot, tempRoot)
+})
+
+test('official plugin market adapter increases default timeout safely without mutating cordis patches or weakening redirect guards', async (t) => {
+  const [patchYml, desktopOnlyYml, { mountPortableRoutes, installOfficialPluginMarketDiagnostics }] = await Promise.all([
+    read('desktop-bridge/cordis.patch.yml'),
+    read('desktop-bridge/cordis.desktop-only.patch.yml'),
+    import('../desktop-bridge/lib/index.js'),
+  ])
+  assert.ok(mountPortableRoutes)
+  assert.doesNotMatch(patchYml, /\bid:\s*plugin-market\b/)
+  assert.doesNotMatch(desktopOnlyYml, /\bid:\s*plugin-market\b/)
+
+  const { createRequire } = await import('node:module')
+  const { pathToFileURL } = await import('node:url')
+  const dshReq = createRequire(path.join(root, 'app/node_modules/@deepseek-ai/dsh/package.json'))
+  const marketPkgPath = dshReq.resolve('@deepseek-ai/dsh-plugin-market/package.json')
+  const marketReq = createRequire(marketPkgPath)
+  const { Context } = await import(pathToFileURL(marketReq.resolve('@deepseek-ai/cordis')).href)
+  const { default: PluginMarket } = await import(pathToFileURL(marketReq.resolve('@deepseek-ai/dsh-plugin-market')).href)
+
+  const defaultConfig = PluginMarket.Config({})
+  assert.equal(defaultConfig.fetchTimeoutMs, 15000)
+
+  const server = createServer((request, response) => {
+    if (request.url === '/redirect.json') {
+      response.writeHead(302, { location: '/slow.json' })
+      response.end()
+      return
+    }
+    if (request.url === '/slow.json') {
+      setTimeout(() => {
+        if (!response.writableEnded) {
+          response.writeHead(200, { 'content-type': 'application/json' })
+          response.end('{}')
+        }
+      }, 400)
+      return
+    }
+    response.writeHead(404).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+
+  const ctx = new Context()
+  const mockConfig = {
+    indexes: { get: () => [`${baseUrl}/slow.json`, `${baseUrl}/redirect.json`] },
+    fetchTimeoutMs: 15000,
+    maxBytes: 128 * 1024 * 1024,
+    cacheTtlMs: 600000,
+  }
+  const market = new PluginMarket(ctx, mockConfig)
+  t.after(() => ctx.fiber?.dispose?.())
+
+  const warnings = []
+  const disposeAdapter = installOfficialPluginMarketDiagnostics(market, { warn: msg => warnings.push(msg) })
+  assert.equal(mockConfig.fetchTimeoutMs, 60000, 'default 15s timeout is raised safely to 60s')
+
+  mockConfig.fetchTimeoutMs = 40
+  await assert.rejects(
+    market.fetchIndex(`${baseUrl}/slow.json`),
+    error => {
+      assert.equal(error.code, 'plugin-market/fetch-failed')
+      assert.match(error.message, /Timed out after \d+ms \(limit 40ms\)/)
+      assert.match(error.message, /awesome-index\.json/)
+      return true
+    },
+  )
+  assert.ok(warnings.some(line => line.includes('slow.json') && line.includes('timeout=40ms')))
+
+  await assert.rejects(
+    market.fetchIndex(`${baseUrl}/redirect.json`),
+    error => error.code === 'plugin-market/fetch-failed',
+    'redirect: error guard remains enforced',
+  )
+
+  disposeAdapter()
+  const explicitConfig = { fetchTimeoutMs: 45000, maxBytes: 1024 }
+  const disposeExplicit = installOfficialPluginMarketDiagnostics({ config: explicitConfig, fetchIndex: async () => ({}) })
+  assert.equal(explicitConfig.fetchTimeoutMs, 45000, 'explicit non-default timeout is respected')
+  disposeExplicit()
+})
+
+test('market timeout diagnostics handle getter-only DOMException and frozen errors on chunked streams without throwing TypeError', async (t) => {
+  const { installOfficialPluginMarketDiagnostics, buildPortableCliEnv } = await import('../desktop-bridge/lib/index.js')
+
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json', 'transfer-encoding': 'chunked' })
+    response.write('{"plugins":[')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const slowChunkedUrl = `http://127.0.0.1:${server.address().port}/awesome-index.json`
+
+  const warnings = []
+  const streamMarket = {
+    config: { fetchTimeoutMs: 50, maxBytes: 128 * 1024 * 1024 },
+    async fetchIndex(url) {
+      const response = await fetch(url, { signal: AbortSignal.timeout(this.config.fetchTimeoutMs) })
+      await response.text()
+    },
+  }
+  const disposeStream = installOfficialPluginMarketDiagnostics(streamMarket, { warn: msg => warnings.push(msg) })
+  t.after(disposeStream)
+
+  await assert.rejects(
+    streamMarket.fetchIndex(slowChunkedUrl),
+    error => {
+      assert.notEqual(error?.name, 'TypeError')
+      assert.equal(error?.name, 'TimeoutError')
+      assert.match(error.message, /Timed out after \d+ms \(limit 50ms\)/)
+      assert.match(error.message, /awesome-index\.json/)
+      return true
+    },
+  )
+  assert.ok(warnings.some(line => line.includes('awesome-index.json') && line.includes('Timed out after')))
+
+  const frozenDomError = Object.freeze(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+  const frozenMarket = {
+    config: { fetchTimeoutMs: 50, maxBytes: 1024 },
+    async fetchIndex() { throw frozenDomError },
+  }
+  const disposeFrozen = installOfficialPluginMarketDiagnostics(frozenMarket)
+  t.after(disposeFrozen)
+  await assert.rejects(
+    frozenMarket.fetchIndex(slowChunkedUrl),
+    error => {
+      assert.notEqual(error?.name, 'TypeError')
+      assert.equal(error?.name, 'TimeoutError')
+      assert.equal(error?.cause, frozenDomError)
+      assert.match(error.message, /Timed out after \d+ms \(limit 50ms\)/)
+      return true
+    },
+  )
+
+  const stateTemp = await mkdtemp(path.join(os.tmpdir(), 'dsh-cli-env-'))
+  t.after(() => rm(stateTemp, { recursive: true, force: true }))
+  await mkdir(path.join(stateTemp, 'data'), { recursive: true })
+  const settingsPath = path.join(stateTemp, 'data', 'launcher-settings.json')
+  await writeFile(settingsPath, JSON.stringify({ customUpdateMirror: 'https://new.example/' }))
+
+  const updatedEnv = buildPortableCliEnv(
+    stateTemp,
+    { DSH_PORTABLE_UPDATE_MIRRORS: 'https://old.example/' },
+    { initialMirror: 'https://old.example/', mirrorUpdatedInSession: true },
+  )
+  assert.equal(updatedEnv.DSH_PORTABLE_BASE_STATE_ROOT, stateTemp)
+  assert.equal(updatedEnv.DSH_PORTABLE_STATE_ROOT, stateTemp)
+  assert.equal(updatedEnv.DSH_PORTABLE_UPDATE_MIRRORS, 'https://new.example/')
+
+  await writeFile(settingsPath, JSON.stringify({ customUpdateMirror: '' }))
+  const clearedEnv = buildPortableCliEnv(
+    stateTemp,
+    { DSH_PORTABLE_UPDATE_MIRRORS: 'https://old.example/' },
+    { initialMirror: 'https://old.example/', mirrorUpdatedInSession: true },
+  )
+  assert.equal(clearedEnv.DSH_PORTABLE_BASE_STATE_ROOT, stateTemp)
+  assert.equal(Object.hasOwn(clearedEnv, 'DSH_PORTABLE_UPDATE_MIRRORS'), false)
+
+  const disabledEnv = buildPortableCliEnv(
+    stateTemp,
+    { DSH_PORTABLE_UPDATE_MIRRORS: 'off' },
+    { initialMirror: 'https://old.example/', mirrorUpdatedInSession: true },
+  )
+  assert.equal(disabledEnv.DSH_PORTABLE_UPDATE_MIRRORS, 'off')
+})

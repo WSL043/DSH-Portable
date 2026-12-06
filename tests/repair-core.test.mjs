@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, cp, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { promisify } from 'node:util'
@@ -82,7 +82,8 @@ test('the recovery CLI reports running-process deferral as exit two', async t =>
   const layout = await fixture(t)
   await cp(new URL('../launcher/', import.meta.url), path.join(layout.root, 'launcher'), { recursive: true })
   await rm(layout.nodeExe)
-  await link(process.execPath, layout.nodeExe)
+  try { await link(process.execPath, layout.nodeExe) }
+  catch (error) { if (error?.code === 'EXDEV') await copyFile(process.execPath, layout.nodeExe); else throw error }
   await writeFile(layout.hostBin, 'setInterval(() => {}, 1000)')
   const child = spawn(layout.nodeExe, [layout.hostBin, layout.dshBin, '--port', '14199'], { windowsHide: true, stdio: 'ignore' })
   await once(child, 'spawn')

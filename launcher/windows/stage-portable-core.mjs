@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { layoutForRoot } from './launcher/portable-core.mjs'
@@ -14,6 +15,20 @@ import { installSystemProxy } from './launcher/system-proxy.mjs'
 // portable-cli installs for every other maintenance command; otherwise the core package download
 // goes direct and can stall behind the proxy users already have.
 try { installSystemProxy() } catch { /* a proxy lookup problem must never stop staging */ }
+if (!process.env.DSH_PORTABLE_UPDATE_MIRRORS && process.env.DSH_PORTABLE_BASE_STATE_ROOT) {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(process.env.DSH_PORTABLE_BASE_STATE_ROOT, 'data', 'launcher-settings.json'), 'utf8'))
+    const candidate = String(raw?.customUpdateMirror ?? '').trim()
+    if (candidate && !/\s/.test(candidate)) {
+      const parsed = new URL(candidate)
+      const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsed.hostname.toLowerCase())
+      if ((parsed.protocol === 'https:' || (parsed.protocol === 'http:' && loopback))
+        && !parsed.username && !parsed.password && !parsed.search && !parsed.hash) {
+        process.env.DSH_PORTABLE_UPDATE_MIRRORS = parsed.href.endsWith('/') ? parsed.href : `${parsed.href}/`
+      }
+    }
+  } catch { /* ignore invalid or missing settings */ }
+}
 const root = process.cwd()
 const state = process.env.DSH_PORTABLE_STAGE_STATE
 const version = process.env.DSH_PORTABLE_STAGE_CORE

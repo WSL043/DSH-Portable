@@ -223,15 +223,75 @@ fn cli_paths(root: &Path) -> (PathBuf, PathBuf) {
     )
 }
 
+fn normalize_custom_update_mirror(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Some(String::new());
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let parsed = Url::parse(trimmed).ok()?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let is_loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]");
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+        return None;
+    }
+    let mut normalized = parsed.to_string();
+    if !normalized.ends_with('/') {
+        normalized.push('/');
+    }
+    Some(normalized)
+}
+
 fn run_portable_cli(layout: &ProductLayout, args: &[&str]) -> io::Result<Output> {
     let (node, cli) = cli_paths(&layout.root);
-    Command::new(node)
+    let mut command = Command::new(node);
+    command
         .arg(cli)
         .args(args)
         .env("DSH_PORTABLE", "1")
         .env("DSH_PORTABLE_STATE_ROOT", &layout.state_root)
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::null());
+    if env::var_os("DSH_PORTABLE_BASE_STATE_ROOT").is_none_or(|value| value.is_empty()) {
+        command.env("DSH_PORTABLE_BASE_STATE_ROOT", &layout.state_root);
+    }
+    let settings = fs::read_to_string(settings_file(layout))
+        .ok()
+        .and_then(|source| serde_json::from_str::<Value>(&source).ok());
+    if args.first().copied() != Some("start")
+        && env::var_os("DSH_PORTABLE_UPDATE_MIRRORS").is_none_or(|value| value.is_empty())
+    {
+        if let Some(mirror) = settings
+            .as_ref()
+            .and_then(|value| value.get("customUpdateMirror"))
+            .and_then(Value::as_str)
+            .and_then(normalize_custom_update_mirror)
+            .filter(|value| !value.is_empty())
+        {
+            command.env("DSH_PORTABLE_UPDATE_MIRRORS", mirror);
+        }
+    }
+    let keep_cache = layout.root.join("portable-cache.flag").is_file()
+        || settings
+            .as_ref()
+            .and_then(|value| value.get("keepCacheInPortableFolder"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    if keep_cache && env::var_os("DSH_PORTABLE_DATA_ROOT").is_none_or(|value| value.is_empty()) {
+        command.env(
+            "DSH_PORTABLE_DATA_ROOT",
+            layout.state_root.join("data/cache"),
+        );
+    }
+    command.output()
 }
 
 fn current_product_running(root: &Path, state_root: &Path) -> bool {
@@ -692,6 +752,21 @@ fn save_launcher_preferences(layout: &ProductLayout, message: &Value) -> Result<
     ] {
         if let Some(field) = message.get(key) {
             object.insert(key.to_owned(), field.clone());
+        }
+    }
+    if let Some(keep_cache) = message.get("keepCacheInPortableFolder").and_then(Value::as_bool) {
+        object.insert(
+            "keepCacheInPortableFolder".to_owned(),
+            Value::Bool(keep_cache),
+        );
+    }
+    if let Some(mirror_field) = message.get("customUpdateMirror") {
+        if mirror_field.is_null() {
+            object.insert("customUpdateMirror".to_owned(), Value::String(String::new()));
+        } else if let Some(raw_mirror) = mirror_field.as_str() {
+            if let Some(normalized) = normalize_custom_update_mirror(raw_mirror) {
+                object.insert("customUpdateMirror".to_owned(), Value::String(normalized));
+            }
         }
     }
     object.insert("updateChannel".to_owned(), Value::from("stable"));

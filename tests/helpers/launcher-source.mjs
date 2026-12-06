@@ -13,6 +13,7 @@ export const launcherSourceFiles = Object.freeze([
   'LauncherWindow.WebView.cs',
   'LauncherWindow.UpdateUi.cs',
   'LauncherWindow.HostFailure.cs',
+  'PortableSettingsStore.cs',
   'TrayBridge.cs',
   'NativeTaskNotification.cs',
   'TaskbarBadge.cs',

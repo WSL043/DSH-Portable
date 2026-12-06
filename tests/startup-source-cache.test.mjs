@@ -116,3 +116,176 @@ test('modules loaded by one start are packed for the next, which skips the capsu
     assert.equal(JSON.parse(third).status, 'fallback')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('source cache pre-indexes profile node_modules keyed by capsule/profile state and caches ESM resolves', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-source-profile-index-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const app = path.join(root, 'build')
+  const pkgA = path.join(app, 'node_modules', 'pkg-a')
+  const pkgB = path.join(app, 'node_modules', 'pkg-b')
+  await mkdir(pkgA, { recursive: true })
+  await mkdir(pkgB, { recursive: true })
+  await writeFile(path.join(pkgA, 'package.json'), JSON.stringify({ name: 'pkg-a', type: 'module', exports: { '.': './index.mjs' } }))
+  await writeFile(path.join(pkgA, 'index.mjs'), 'import { b } from "pkg-b"; import { helper } from "./helper.mjs"; export default b + helper')
+  await writeFile(path.join(pkgA, 'helper.mjs'), 'import { b } from "pkg-b"; export const helper = b + 1')
+  await writeFile(path.join(pkgB, 'package.json'), JSON.stringify({ name: 'pkg-b', type: 'module', exports: { '.': './index.mjs' } }))
+  await writeFile(path.join(pkgB, 'index.mjs'), 'export const b = 20')
+
+  const manifest = await createRuntimeCapsule(app, path.join(root, 'runtime/DSH-App.dshpack'), path.join(root, 'runtime-capsule.json'), { level: 1 })
+  const runtime = path.join(root, manifest.sha256)
+  for (const [pkg, files] of [
+    ['pkg-a', { 'package.json': '{"name":"pkg-a","type":"module","exports":{".":"./index.mjs"}}', 'index.mjs': 'throw Error("disk")', 'helper.mjs': 'throw Error("disk")' }],
+    ['pkg-b', { 'package.json': '{"name":"pkg-b","type":"module","exports":{".":"./index.mjs"}}', 'index.mjs': 'throw Error("disk")' }],
+  ]) {
+    const dir = path.join(runtime, 'app', 'node_modules', pkg)
+    await mkdir(dir, { recursive: true })
+    for (const [name, content] of Object.entries(files)) await writeFile(path.join(dir, name), content)
+  }
+
+  const profileDir = path.join(root, 'data', 'dsh-home', 'profiles', 'web')
+  const scopedPlugin = path.join(profileDir, 'node_modules', '@scope', 'demo')
+  const unscopedPlugin = path.join(profileDir, 'node_modules', 'alpha-plugin')
+  await mkdir(scopedPlugin, { recursive: true })
+  await mkdir(unscopedPlugin, { recursive: true })
+  await writeFile(path.join(profileDir, 'package.json'), JSON.stringify({ name: 'web', dependencies: { '@scope/demo': '1.0.0' } }))
+  await writeFile(path.join(scopedPlugin, 'index.mjs'), 'export const value = "fresh-v1"')
+  await writeFile(path.join(unscopedPlugin, 'package.json'), JSON.stringify({ name: 'alpha-plugin', version: '1.0.0' }))
+
+  const cacheDir = path.join(root, 'data', 'cache')
+  const driver = `import assert from 'node:assert/strict';
+    import { startSourceCache } from ${JSON.stringify(new URL('../launcher/startup-source-cache.mjs', import.meta.url).href)};
+    const cache = startSourceCache(${JSON.stringify(root)}, ${JSON.stringify(runtime)}, {}, { cacheDir: ${JSON.stringify(cacheDir)}, stateRoot: ${JSON.stringify(root)} });
+    assert.equal(cache.result.status, 'ready');
+    assert.equal((await import(${JSON.stringify(pathToFileURL(path.join(runtime, 'app/node_modules/pkg-a/index.mjs')).href)})).default, 41);
+    const plugin = await import(${JSON.stringify(pathToFileURL(path.join(scopedPlugin, 'index.mjs')).href)});
+    console.log(JSON.stringify({ pluginValue: plugin.value, ...cache.finish() }));`
+
+  const first = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', driver], { windowsHide: true, encoding: 'utf8' }).trim())
+  assert.equal(first.pluginValue, 'fresh-v1')
+  assert.equal(first.profileReady, true)
+  assert.equal(first.profilePackages, 2)
+  assert.match(first.profileStateKey, /^[a-f0-9]{16}$/)
+  assert.equal(first.profileIndexReused, false)
+  assert.ok(first.resolveCalls >= 3)
+  assert.ok(first.resolveCacheHits >= 2, 'relative fast-path + package-scoped bare specifier memoization')
+  assert.ok(first.loadCalls >= 4)
+  assert.ok(first.profileModuleMisses >= 1)
+
+  const second = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', driver], { windowsHide: true, encoding: 'utf8' }).trim())
+  assert.equal(second.profileReady, true)
+  assert.equal(second.profilePackages, 2)
+  assert.equal(second.profileStateKey, first.profileStateKey)
+  assert.equal(second.profileIndexReused, true)
+
+  // Mutate profile plugin & add package: profile code stays fresh and profileStateKey invalidates cleanly.
+  await writeFile(path.join(scopedPlugin, 'index.mjs'), 'export const value = "fresh-v2"')
+  await mkdir(path.join(profileDir, 'node_modules', 'beta-plugin'), { recursive: true })
+  const third = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', driver], { windowsHide: true, encoding: 'utf8' }).trim())
+  assert.equal(third.pluginValue, 'fresh-v2')
+  assert.equal(third.profilePackages, 3)
+  assert.notEqual(third.profileStateKey, first.profileStateKey)
+  assert.equal(third.profileIndexReused, false)
+})
+
+test('portable-host and startup-trace record granular official-dsh-import subphases without blocking startup', { skip: process.platform !== 'win32' }, async (t) => {
+  const { readFile } = await import('node:fs/promises')
+  const { spawn } = await import('node:child_process')
+  const { randomUUID } = await import('node:crypto')
+  const { beginStartupTrace, createStartupSubphaseTracker } = await import('../launcher/startup-trace.mjs')
+
+  const traceRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-subphase-unit-'))
+  t.after(() => rm(traceRoot, { recursive: true, force: true }))
+  const unitTrace = beginStartupTrace(traceRoot, { startupId: 'e'.repeat(32), startedAt: Date.now() })
+  const tracker = createStartupSubphaseTracker(unitTrace, 'portable-host')
+  tracker.begin('cordis-import')
+  tracker.complete('cordis-import')
+  tracker.begin('profile-resolve')
+  tracker.complete('profile-resolve')
+  tracker.begin('plugins-load')
+  tracker.complete('plugins-load')
+  tracker.begin('server-listen')
+  tracker.complete('server-listen', { port: 3080 })
+  const summary = tracker.summary()
+  assert.equal(summary.subphaseCount, 4)
+  assert.ok(summary.cordisImportMs >= 0 && summary.profileResolveMs >= 0 && summary.pluginsLoadMs >= 0 && summary.serverListenMs >= 0)
+  assert.match(summary.subphases, /^cordis-import:\d+ms,profile-resolve:\d+ms,plugins-load:\d+ms,server-listen:\d+ms$/)
+
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'dsh-host-subphases-'))
+  t.after(() => rm(temp, { recursive: true, force: true }))
+  const profilePlugin = path.join(temp, 'data', 'dsh-home', 'profiles', 'web', 'node_modules', 'sample-plugin', 'index.mjs')
+  await mkdir(path.dirname(profilePlugin), { recursive: true })
+  await writeFile(profilePlugin, 'export const loaded = true\n')
+
+  const fakeDsh = path.join(temp, 'fake-dsh.mjs')
+  await writeFile(fakeDsh, `
+    import http from 'node:http'
+    import { pathToFileURL } from 'node:url'
+    export async function runCli() {
+      await import(${JSON.stringify(pathToFileURL(profilePlugin).href)})
+      const server = http.createServer((_req, res) => res.end('ok'))
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+      process.on('SIGTERM', () => { server.close(); process.exit(0) })
+      setInterval(() => {}, 1000)
+    }
+  `)
+
+  const hostPath = path.join(path.resolve(import.meta.dirname, '..'), 'launcher', 'portable-host.mjs')
+  const pipe = `\\\\.\\pipe\\dsh-subphases-${process.pid}-${randomUUID()}`
+  const token = randomUUID()
+  const startupId = 'f'.repeat(32)
+  const child = spawn(process.execPath, [hostPath, fakeDsh], {
+    env: {
+      ...process.env,
+      DSH_PORTABLE_CONTROL_PIPE: pipe,
+      DSH_PORTABLE_CONTROL_TOKEN: token,
+      DSH_PORTABLE_STATE_ROOT: temp,
+      DSH_PORTABLE_STARTUP_ID: startupId,
+      DSH_PORTABLE_STARTUP_STARTED_AT: String(Date.now()),
+    },
+    stdio: 'ignore',
+    windowsHide: true,
+  })
+  t.after(() => child.kill())
+
+  const traceFile = path.join(temp, 'data', 'logs', 'startup-latest.jsonl')
+  const deadline = Date.now() + 8000
+  let rawTrace = ''
+  while (Date.now() < deadline) {
+    rawTrace = await readFile(traceFile, 'utf8').catch(() => '')
+    if (rawTrace.includes('official-dsh-import-complete')) break
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  assert.match(rawTrace, /official-dsh-import-complete/)
+
+  await new Promise((resolve, reject) => {
+    const http = globalThis.fetch
+    void http
+    import('node:http').then(({ default: nodeHttp }) => {
+      const req = nodeHttp.request({ socketPath: pipe, path: '/shutdown', method: 'POST', headers: { authorization: `Bearer ${token}` } }, res => {
+        res.resume(); res.once('end', resolve)
+      })
+      req.once('error', reject)
+      req.end()
+    })
+  })
+  await new Promise(resolve => child.once('exit', resolve))
+
+  const events = (await readFile(traceFile, 'utf8')).trim().split('\n').map(JSON.parse)
+  const subphaseEvents = events.filter(event => event.phase === 'official-dsh-subphase')
+  assert.deepEqual(
+    subphaseEvents.map(event => event.subphase),
+    ['cordis-import', 'profile-resolve', 'plugins-load', 'server-listen'],
+  )
+  for (const event of subphaseEvents) {
+    assert.ok(Number.isFinite(event.offsetMs) && event.offsetMs >= 0)
+    assert.ok(Number.isFinite(event.endOffsetMs) && event.endOffsetMs >= event.offsetMs)
+    assert.ok(Number.isFinite(event.durationMs) && event.durationMs >= 0)
+  }
+  const complete = events.find(event => event.phase === 'official-dsh-import-complete')
+  assert.ok(Number.isFinite(complete.cordisImportMs) && complete.cordisImportMs >= 0)
+  assert.ok(Number.isFinite(complete.profileResolveMs) && complete.profileResolveMs >= 0)
+  assert.ok(Number.isFinite(complete.pluginsLoadMs) && complete.pluginsLoadMs >= 0)
+  assert.ok(Number.isFinite(complete.serverListenMs) && complete.serverListenMs >= 0)
+  assert.equal(complete.sourceCacheStatus, 'skipped')
+  assert.ok(Number.isFinite(complete.esmLoadCalls) && complete.esmLoadCalls >= 0)
+})

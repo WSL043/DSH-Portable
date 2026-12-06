@@ -137,6 +137,12 @@ namespace DshPortable
                 if (message != null && message.TryGetValue("type", out messageType)
                     && String.Equals(Convert.ToString(messageType), "dsh-portable/preferences", StringComparison.Ordinal))
                 {
+                    object schemaValue;
+                    if (message.TryGetValue("schemaVersion", out schemaValue) && schemaValue != null)
+                    {
+                        try { if (Convert.ToInt32(schemaValue, CultureInfo.InvariantCulture) != 1) return; }
+                        catch { return; }
+                    }
                     BeginInvoke((MethodInvoker)delegate
                     {
                         object value;
@@ -151,7 +157,21 @@ namespace DshPortable
                         if (message.TryGetValue("closeBehavior", out value))
                             closeBehavior = String.Equals(Convert.ToString(value), "exit", StringComparison.OrdinalIgnoreCase)
                                 ? WindowCloseBehavior.Exit : WindowCloseBehavior.Tray;
-                        SaveLauncherSettings();
+                        bool? keepCacheInPortableFolder = null;
+                        if (message.TryGetValue("keepCacheInPortableFolder", out value) && value is bool)
+                            keepCacheInPortableFolder = (bool)value;
+                        string customUpdateMirror = null;
+                        if (message.TryGetValue("customUpdateMirror", out value))
+                        {
+                            string rawMirror = value == null ? String.Empty : Convert.ToString(value, CultureInfo.InvariantCulture);
+                            string normalizedMirror;
+                            string mirrorError;
+                            if (PortableSettingsStore.TryNormalizeCustomUpdateMirror(rawMirror, out normalizedMirror, out mirrorError))
+                                customUpdateMirror = normalizedMirror;
+                            else
+                                WriteLauncherLog("preferences", "rejected-custom-mirror reason=" + (mirrorError ?? "invalid"));
+                        }
+                        SaveLauncherSettings(keepCacheInPortableFolder, customUpdateMirror);
                         RebuildTrayMenu();
                     });
                     return;
@@ -682,10 +702,7 @@ namespace DshPortable
 
         private string LauncherSettingsPath()
         {
-            string settingsRoot = String.Equals(environmentId, "default", StringComparison.Ordinal)
-                ? stateRoot
-                : Directory.GetParent(Directory.GetParent(stateRoot).FullName).FullName;
-            return Path.Combine(settingsRoot, "data", "launcher-settings.json");
+            return PortableSettingsStore.SettingsPath(PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId));
         }
 
         private string DesktopWindowStatePath()
@@ -847,28 +864,36 @@ namespace DshPortable
 
         private void SaveLauncherSettings()
         {
-            string filename = LauncherSettingsPath();
-            string temporary = filename + ".tmp";
-            Directory.CreateDirectory(Path.GetDirectoryName(filename));
-            string close = closeBehavior == WindowCloseBehavior.Exit ? "exit" : "tray";
-            File.WriteAllText(temporary,
-                "{\"schemaVersion\":2,\"closeBehavior\":\"" + close + "\",\"updateChannel\":\"stable\",\"updateCheckEnabled\":"
-                    + (updateCheckEnabled ? "true" : "false") + ",\"productUpdateCheckEnabled\":"
-                    + (updateCheckEnabled ? "true" : "false") + ",\"engineUpdateCheckEnabled\":"
-                    + (engineUpdateCheckEnabled ? "true" : "false") + ",\"taskNotificationsEnabled\":"
-                    + (taskNotificationsEnabled ? "true" : "false") + "}\r\n",
-                new UTF8Encoding(false));
-            if (File.Exists(filename))
+            string baseStateRoot = PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId);
+            PortableSettingsStore.UpdateLauncherSettings(baseStateRoot, delegate(Dictionary<string, object> settings)
             {
-                try { File.Replace(temporary, filename, filename + ".bak", true); }
-                catch
-                {
-                    File.Copy(temporary, filename, true);
-                    File.Delete(temporary);
-                }
-            }
-            else File.Move(temporary, filename);
-            try { File.Delete(filename + ".bak"); } catch { }
+                settings["schemaVersion"] = 2L;
+                settings["closeBehavior"] = closeBehavior == WindowCloseBehavior.Exit ? "exit" : "tray";
+                settings["updateChannel"] = "stable";
+                settings["updateCheckEnabled"] = updateCheckEnabled;
+                settings["productUpdateCheckEnabled"] = updateCheckEnabled;
+                settings["engineUpdateCheckEnabled"] = engineUpdateCheckEnabled;
+                settings["taskNotificationsEnabled"] = taskNotificationsEnabled;
+            });
+        }
+
+        private void SaveLauncherSettings(bool? keepCacheInPortableFolder, string customUpdateMirror)
+        {
+            string baseStateRoot = PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId);
+            PortableSettingsStore.UpdateLauncherSettings(baseStateRoot, delegate(Dictionary<string, object> settings)
+            {
+                settings["schemaVersion"] = 2L;
+                settings["closeBehavior"] = closeBehavior == WindowCloseBehavior.Exit ? "exit" : "tray";
+                settings["updateChannel"] = "stable";
+                settings["updateCheckEnabled"] = updateCheckEnabled;
+                settings["productUpdateCheckEnabled"] = updateCheckEnabled;
+                settings["engineUpdateCheckEnabled"] = engineUpdateCheckEnabled;
+                settings["taskNotificationsEnabled"] = taskNotificationsEnabled;
+                if (keepCacheInPortableFolder.HasValue)
+                    settings["keepCacheInPortableFolder"] = keepCacheInPortableFolder.Value;
+                if (customUpdateMirror != null)
+                    settings["customUpdateMirror"] = customUpdateMirror;
+            });
         }
 
     }

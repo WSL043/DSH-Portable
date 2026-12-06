@@ -1,3 +1,4 @@
+import { bootstrapSourceFiles, readBootstrapSource } from './helpers/bootstrap-source.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -11,19 +12,20 @@ import test from 'node:test'
 const execFileAsync = promisify(execFile)
 const projectRoot = path.resolve(import.meta.dirname, '..')
 const source = path.join(projectRoot, 'launcher', 'windows', 'DSH-Bootstrap.cs')
+const bootstrapSources = bootstrapSourceFiles.map(filename => path.join(projectRoot, 'launcher', 'windows', filename))
 
 async function removeTestRoot(root) {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }
 
 test('bootstrap failure help opens the offline package that is actually published', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   assert.match(bootstrap, /OfflineDownloadUrl\s*=\s*"[^"]+DSH-Portable-windows-x64-offline\.zip"/)
   assert.doesNotMatch(bootstrap, /OfflineDownloadUrl\s*=\s*"[^"]+DSH-Portable-windows-x64-offline\.exe"/)
 })
 
 test('bootstrap UI accepts the official language handoff with Windows display language fallback', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   assert.match(bootstrap, /CultureInfo\.CurrentUICulture\.TwoLetterISOLanguageName/)
   assert.match(bootstrap, /argument == "--language"[\s\S]*BootstrapText\.SetLanguage/)
   assert.match(bootstrap, /GetManifestResourceStream\("DSH\.Portable\.Locales"\)/)
@@ -37,7 +39,7 @@ test('bootstrap UI accepts the official language handoff with Windows display la
 })
 
 test('bootstrap help is a successful bounded action instead of an unknown-option failure', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   assert.match(bootstrap, /argument == "--help" \|\| argument == "-h" \|\| argument == "\/\?"/)
   assert.match(bootstrap, /options\.ShowHelp = true/)
   const helpBranch = bootstrap.match(/if \(options\.ShowHelp\)[\s\S]*?return 0;/u)?.[0] ?? ''
@@ -48,7 +50,7 @@ test('bootstrap help is a successful bounded action instead of an unknown-option
 })
 
 test('interactive first launch lets the user choose the portable parent folder', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   assert.match(bootstrap, /internal bool DestinationExplicit;/)
   assert.match(bootstrap, /options\.DestinationExplicit = true;/)
   assert.match(bootstrap, /FolderBrowserDialog/)
@@ -58,21 +60,21 @@ test('interactive first launch lets the user choose the portable parent folder',
 })
 
 test('bootstrap relaunch preserves the updater environment for bounded handoff recovery', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   const launch = bootstrap.match(/private void LaunchIfRequested\(\)[\s\S]*?\n        \}/u)?.[0] ?? ''
   assert.match(launch, /FileName = Path\.Combine\(options\.Destination, "DeepSeek-Herness\.exe"\)/)
   assert.match(launch, /UseShellExecute = false/)
 })
 
 test('full updater lets the native stop command finish its complete graceful shutdown budget', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   const stop = bootstrap.match(/private void StopRunningPortable\(\)[\s\S]*?\n        \}/u)?.[0] ?? ''
   assert.match(stop, /WaitForExit\(75000\)/)
   assert.doesNotMatch(stop, /WaitForExit\(30000\)/)
 })
 
 test('full-package cleanup does not depend on a user PATH entry for PowerShell', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   assert.match(bootstrap, /SpecialFolder\.Windows[\s\S]+WindowsPowerShell[\s\S]+powershell\.exe/)
   assert.doesNotMatch(bootstrap, /FileName = "powershell\.exe"/)
 })
@@ -92,7 +94,10 @@ test('the fixture compiler cannot be replaced through a user-provided Windows di
     assert.throws(() => cscPath(selected), /drive-root Windows installation/)
 })
 
-async function compileBootstrap(output, inputSource = source, extra = []) {
+async function compileBootstrap(output, inputSource = bootstrapSources, extra = []) {
+  const sources = Array.isArray(inputSource)
+    ? inputSource
+    : bootstrapSources.map(filename => (filename === source ? inputSource : filename))
   await execFileAsync(cscPath(), [
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
     '/reference:System.dll', '/reference:System.Core.dll',
@@ -100,7 +105,7 @@ async function compileBootstrap(output, inputSource = source, extra = []) {
     '/reference:System.Net.Http.dll', '/reference:System.Runtime.Serialization.dll',
     '/reference:System.IO.Compression.dll',
     `/out:${output}`,
-    ...extra, inputSource,
+    ...extra, ...sources,
   ])
 }
 
@@ -152,7 +157,7 @@ namespace DshPortableBootstrap {
       '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
       '/reference:System.Net.Http.dll', '/reference:System.Runtime.Serialization.dll',
       '/reference:System.IO.Compression.dll',
-      `/out:${executable}`, source, probe,
+      `/out:${executable}`, ...bootstrapSources, probe,
     ])
     await execFileAsync(executable)
   } finally {
@@ -202,7 +207,7 @@ async function compileHealthFixture(output, mode = 'ready') {
 }
 
 test('a full-package update preflights the staged desktop against preserved state before replacing program files', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   const updateFlow = bootstrap.match(/if \(upgradeExisting\)[\s\S]*?else\s*\{\s*if \(Directory\.Exists\(options\.Destination\)\)/u)?.[0] ?? ''
   assert.match(updateFlow, /VerifyStagedPortableCompatibility\(extracted, manifest\.Version\)/)
   assert.ok(
@@ -805,15 +810,191 @@ test('full updater uses the external state root for Native health, stop and outc
 })
 
 test('core staging follows the system proxy and allows a slow core download to finish', async () => {
-  const bootstrap = await readFile(source, 'utf8')
+  const bootstrap = await readBootstrapSource()
   assert.match(bootstrap, /private const int CorePreparationTimeoutMs = 1800000;/)
   assert.match(bootstrap, /if \(!process\.WaitForExit\(CorePreparationTimeoutMs\)\)/)
   assert.doesNotMatch(bootstrap, /WaitForExit\(240000\)/)
+  assert.match(bootstrap, /DSH_PORTABLE_UPDATE_MIRRORS/)
+  assert.match(bootstrap, /DSH_PORTABLE_BASE_STATE_ROOT/)
   const stage = await readFile(new URL('../launcher/windows/stage-portable-core.mjs', import.meta.url), 'utf8')
   assert.match(stage, /import \{ installSystemProxy \} from '\.\/launcher\/system-proxy\.mjs'/)
   assert.match(stage, /try \{ installSystemProxy\(\) \} catch/)
+  assert.match(stage, /DSH_PORTABLE_BASE_STATE_ROOT/)
+  assert.match(stage, /DSH_PORTABLE_UPDATE_MIRRORS/)
   assert.ok(
     stage.indexOf('installSystemProxy()') < stage.indexOf('listEngineVersions({ layout })'),
     'the proxy must be installed before the first catalog fetch',
   )
+})
+
+test('bootstrap honors custom mirrors (including loopback HTTP), portable WebView cache root, and offline core metadata preservation', { skip: process.platform !== 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-bootstrap-m1-'))
+  const payloadBytes = Buffer.from('PK\x03\x04mirror-payload-check')
+  const requestedPaths = []
+  const mirrorServer = createServer((request, response) => {
+    requestedPaths.push(request.url)
+    response.writeHead(200, { 'content-type': 'application/zip', 'content-length': payloadBytes.length })
+    response.end(payloadBytes)
+  })
+  try {
+    await new Promise(resolve => mirrorServer.listen(0, '127.0.0.1', resolve))
+    const mirrorUrl = `http://127.0.0.1:${mirrorServer.address().port}`
+    const executable = path.join(root, 'm1-probe.exe')
+    const probe = path.join(root, 'm1-probe.cs')
+    await writeFile(probe, `
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using DshPortable;
+
+namespace DshPortableBootstrap {
+  internal static class M1Probe {
+    [STAThread] private static int Main(string[] args) {
+      string root = args[0];
+      string mirrorUrl = args[1];
+      string state = Path.Combine(root, "state");
+      Directory.CreateDirectory(Path.Combine(state, "data"));
+
+      // 1. Validate customUpdateMirror: accept https and loopback http, reject non-loopback http.
+      PortableSettingsStore.UpdateLauncherSettings(state, s => {
+        s["customUpdateMirror"] = "http://insecure.example/proxy";
+      });
+      if (!String.IsNullOrEmpty(UpdateMirrors.ReadCustomMirrorFromSettings(state)))
+        throw new Exception("Non-loopback HTTP mirror must be rejected.");
+
+      PortableSettingsStore.UpdateLauncherSettings(state, s => {
+        s["customUpdateMirror"] = mirrorUrl;
+        s["keepCacheInPortableFolder"] = true;
+      });
+      if (UpdateMirrors.ReadCustomMirrorFromSettings(state) != mirrorUrl + "/")
+        throw new Exception("Loopback HTTP mirror was not normalized: " + UpdateMirrors.ReadCustomMirrorFromSettings(state));
+
+      string[] prefixes = UpdateMirrors.Prefixes(mirrorUrl);
+      if (prefixes.Length < 2 || prefixes[0] != mirrorUrl + "/")
+        throw new Exception("Custom mirror must precede default fallback mirrors.");
+
+      string priorEnvMirrors = Environment.GetEnvironmentVariable("DSH_PORTABLE_UPDATE_MIRRORS");
+      try {
+        Environment.SetEnvironmentVariable("DSH_PORTABLE_UPDATE_MIRRORS", mirrorUrl);
+        string[] envPrefixes = UpdateMirrors.Prefixes("");
+        if (envPrefixes.Length < 2 || envPrefixes[0] != mirrorUrl + "/")
+          throw new Exception("DSH_PORTABLE_UPDATE_MIRRORS must prepend custom mirror while retaining defaults.");
+        List<string> envPrioritized = UpdateMirrors.CustomOrEnvRoutesFor(
+          "https://github.com/WSL043/DSH-Portable/releases/download/v0.9.17/DSH-Portable-windows-x64-offline.zip",
+          "");
+        if (envPrioritized.Count != 1 || !envPrioritized[0].StartsWith(mirrorUrl + "/", StringComparison.Ordinal))
+          throw new Exception("DSH_PORTABLE_UPDATE_MIRRORS must be prioritized before origin.");
+
+        Environment.SetEnvironmentVariable("DSH_PORTABLE_UPDATE_MIRRORS", "off");
+        if (UpdateMirrors.Prefixes(mirrorUrl).Length != 0 || UpdateMirrors.CustomOrEnvRoutesFor(
+          "https://github.com/WSL043/DSH-Portable/releases/download/v0.9.17/DSH-Portable-windows-x64-offline.zip",
+          mirrorUrl).Count != 0)
+          throw new Exception("DSH_PORTABLE_UPDATE_MIRRORS=off must disable all mirror routes including customUpdateMirror.");
+      } finally {
+        Environment.SetEnvironmentVariable("DSH_PORTABLE_UPDATE_MIRRORS", priorEnvMirrors);
+      }
+
+      // 2. Verify ResolvePortableWebViewDataRoot honors keepCacheInPortableFolder without LOCALAPPDATA.
+      string dest = Path.Combine(root, "portable");
+      Directory.CreateDirectory(Path.Combine(dest, "data"));
+      File.WriteAllText(Path.Combine(dest, "data", "portable-instance.id"), "0123456789abcdef0123456789abcdef");
+      PortableSettingsStore.UpdateLauncherSettings(dest, s => {
+        s["keepCacheInPortableFolder"] = true;
+        s["customUpdateMirror"] = mirrorUrl;
+      });
+      BootstrapInstaller installer = new BootstrapInstaller(new BootstrapOptions { Destination = dest }, null, null);
+      MethodInfo resolveWebView = typeof(BootstrapInstaller).GetMethod("ResolvePortableWebViewDataRoot", BindingFlags.Instance | BindingFlags.NonPublic);
+      string webViewRoot = (string)resolveWebView.Invoke(installer, null);
+      string expectedPrefix = Path.Combine(dest, "data", "cache", "webview2") + Path.DirectorySeparatorChar;
+      if (!webViewRoot.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+        throw new Exception("WebView root did not use portable data cache: " + webViewRoot);
+
+      // 2b. Verify DownloadFileAsync routes GitHub release assets through the configured loopback custom mirror FIRST.
+      string downloaded = Path.Combine(root, "downloaded.zip");
+      MethodInfo downloadFile = typeof(BootstrapInstaller).GetMethod("DownloadFileAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+      ((Task)downloadFile.Invoke(installer, new object[] {
+        "https://github.com/WSL043/DSH-Portable/releases/download/v0.9.17/DSH-Portable-windows-x64-offline.zip",
+        downloaded,
+        (long)${payloadBytes.length},
+        CancellationToken.None
+      })).GetAwaiter().GetResult();
+      if (!File.Exists(downloaded))
+        throw new Exception("DownloadFileAsync did not write payload from custom mirror.");
+
+      // 2c. Verify DownloadFileAsync also routes through DSH_PORTABLE_UPDATE_MIRRORS FIRST when settings omit customUpdateMirror.
+      string envDest = Path.Combine(root, "portable-env-mirror");
+      Directory.CreateDirectory(Path.Combine(envDest, "data"));
+      string envDownloaded = Path.Combine(root, "downloaded-env.zip");
+      BootstrapInstaller envInstaller = new BootstrapInstaller(new BootstrapOptions { Destination = envDest }, null, null);
+      Environment.SetEnvironmentVariable("DSH_PORTABLE_UPDATE_MIRRORS", mirrorUrl);
+      try {
+        ((Task)downloadFile.Invoke(envInstaller, new object[] {
+          "https://github.com/WSL043/DSH-Portable/releases/download/v0.9.17/DSH-Portable-windows-x64-offline.zip",
+          envDownloaded,
+          (long)${payloadBytes.length},
+          CancellationToken.None
+        })).GetAwaiter().GetResult();
+      } finally {
+        Environment.SetEnvironmentVariable("DSH_PORTABLE_UPDATE_MIRRORS", priorEnvMirrors);
+      }
+      if (!File.Exists(envDownloaded))
+        throw new Exception("DownloadFileAsync did not write payload from DSH_PORTABLE_UPDATE_MIRRORS.");
+
+      // 3. Verify PreserveInstalledCoreOffline preserves dshPackageSetSha256 and runtime/cores + installed-cores.json.
+      string oldInstall = Path.Combine(root, "old-install");
+      string staged = Path.Combine(root, "staged-install");
+      Directory.CreateDirectory(Path.Combine(oldInstall, "app"));
+      Directory.CreateDirectory(Path.Combine(oldInstall, "licenses"));
+      Directory.CreateDirectory(Path.Combine(oldInstall, "runtime", "cores", "0.2.2-rc.5"));
+      Directory.CreateDirectory(Path.Combine(staged, "app"));
+      Directory.CreateDirectory(Path.Combine(staged, "licenses"));
+      File.WriteAllText(Path.Combine(oldInstall, "app", "package.json"), "{\\"name\\":\\"old-core\\"}\\n");
+      File.WriteAllText(Path.Combine(oldInstall, "runtime", "installed-cores.json"), "{\\"active\\":\\"0.2.2-rc.5\\"}\\n");
+      File.WriteAllText(Path.Combine(oldInstall, "runtime", "cores", "0.2.2-rc.5", "marker.txt"), "keep-core");
+      File.WriteAllText(Path.Combine(oldInstall, "licenses", "COMPONENTS.json"),
+        "{\\"portableVersion\\":\\"0.9.16\\",\\"dshVersion\\":\\"0.2.2-rc.5\\",\\"dshCommit\\":\\"abc\\",\\"dshChannel\\":\\"stable\\",\\"dshPackageSetSha256\\":\\"deadbeef\\",\\"runtimeLayout\\":\\"expanded-v1\\",\\"nodeVersion\\":\\"24.22.3\\",\\"shellContract\\":4}\\n");
+      File.WriteAllText(Path.Combine(staged, "licenses", "COMPONENTS.json"),
+        "{\\"portableVersion\\":\\"0.9.18\\",\\"dshVersion\\":\\"0.2.3\\",\\"dshCommit\\":\\"def\\",\\"dshChannel\\":\\"stable\\",\\"dshPackageSetSha256\\":\\"stale\\",\\"runtimeLayout\\":\\"capsule-v1\\",\\"nodeVersion\\":\\"24.22.3\\",\\"shellContract\\":4}\\n");
+      MethodInfo readComp = typeof(BootstrapInstaller).GetMethod("ReadInstalledComponents", BindingFlags.Static | BindingFlags.NonPublic);
+      object currentComp = readComp.Invoke(null, new object[] { oldInstall });
+      MethodInfo preserve = typeof(BootstrapInstaller).GetMethod("PreserveInstalledCoreOffline", BindingFlags.Static | BindingFlags.NonPublic);
+      preserve.Invoke(null, new object[] { oldInstall, staged, currentComp });
+      Dictionary<string, object> merged = PortableSettingsStore.ReadObject(Path.Combine(staged, "licenses", "COMPONENTS.json"));
+      if ((string)merged["portableVersion"] != "0.9.18"
+          || (string)merged["dshVersion"] != "0.2.2-rc.5"
+          || (string)merged["dshPackageSetSha256"] != "deadbeef"
+          || (string)merged["runtimeLayout"] != "expanded-v1")
+        throw new Exception("Offline core metadata preservation failed.");
+      if (!File.Exists(Path.Combine(staged, "runtime", "installed-cores.json"))
+          || !File.Exists(Path.Combine(staged, "runtime", "cores", "0.2.2-rc.5", "marker.txt")))
+        throw new Exception("Offline core runtime files were not preserved.");
+      return 0;
+    }
+  }
+}
+`)
+    await execFileAsync(cscPath(), [
+      '/nologo', '/target:exe', '/platform:x64', '/optimize+',
+      '/main:DshPortableBootstrap.M1Probe',
+      '/reference:System.dll', '/reference:System.Core.dll',
+      '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
+      '/reference:System.Net.Http.dll', '/reference:System.Runtime.Serialization.dll',
+      '/reference:System.IO.Compression.dll',
+      `/out:${executable}`, ...bootstrapSources, probe,
+    ])
+    await execFileAsync(executable, [root, mirrorUrl], { windowsHide: true })
+    assert.deepEqual(requestedPaths, [
+      '/https://github.com/WSL043/DSH-Portable/releases/download/v0.9.17/DSH-Portable-windows-x64-offline.zip',
+      '/https://github.com/WSL043/DSH-Portable/releases/download/v0.9.17/DSH-Portable-windows-x64-offline.zip',
+    ])
+    assert.deepEqual(await readFile(path.join(root, 'downloaded.zip')), payloadBytes)
+    assert.deepEqual(await readFile(path.join(root, 'downloaded-env.zip')), payloadBytes)
+  } finally {
+    mirrorServer.closeAllConnections()
+    await new Promise(resolve => mirrorServer.close(resolve))
+    await removeTestRoot(root)
+  }
 })

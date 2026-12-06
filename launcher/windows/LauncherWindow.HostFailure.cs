@@ -103,10 +103,26 @@ namespace DshPortable
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
-            string baseStateRoot = String.Equals(environmentId, "default", StringComparison.Ordinal)
-                ? stateRoot
-                : Directory.GetParent(Directory.GetParent(stateRoot).FullName).FullName;
+            string baseStateRoot = PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId);
             start.EnvironmentVariables["DSH_PORTABLE_STATE_ROOT"] = baseStateRoot;
+            start.EnvironmentVariables["DSH_PORTABLE_BASE_STATE_ROOT"] = baseStateRoot;
+            if (PortableSettingsStore.IsPortableFolderCacheEnabled(root, baseStateRoot)
+                && (!start.EnvironmentVariables.ContainsKey("DSH_PORTABLE_DATA_ROOT")
+                    || String.IsNullOrWhiteSpace(start.EnvironmentVariables["DSH_PORTABLE_DATA_ROOT"])))
+            {
+                start.EnvironmentVariables["DSH_PORTABLE_DATA_ROOT"] = Path.Combine(baseStateRoot, "data", "cache");
+            }
+            string command = actionArgs.Length > 0 ? actionArgs[0] : String.Empty;
+            if (!String.Equals(command, "start", StringComparison.Ordinal))
+            {
+                string customMirror = PortableSettingsStore.ReadCustomUpdateMirror(baseStateRoot);
+                if (!String.IsNullOrEmpty(customMirror)
+                    && (!start.EnvironmentVariables.ContainsKey("DSH_PORTABLE_UPDATE_MIRRORS")
+                        || String.IsNullOrWhiteSpace(start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"])))
+                {
+                    start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"] = customMirror;
+                }
+            }
             // Only the preparation process gets this default. runtime-entry
             // clears it before starting the core or plugin helpers.
             if (actionArgs.Length > 0 && actionArgs[0] == "start"

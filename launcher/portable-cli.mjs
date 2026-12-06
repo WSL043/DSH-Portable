@@ -70,7 +70,7 @@ import { appendOperationTrace, beginOperationTrace } from './operation-trace.mjs
 import { cleanPluginStores } from './store-maintenance.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const baseStateRoot = process.env.DSH_PORTABLE_STATE_ROOT || root
+const baseStateRoot = process.env.DSH_PORTABLE_BASE_STATE_ROOT || process.env.DSH_PORTABLE_STATE_ROOT || root
 let layout = layoutForRoot(
   root,
   process.platform,
@@ -932,7 +932,7 @@ async function update(options) {
       preflight: preflightStagedDshProfiles,
       healthCheck: async (metadata) => {
         if (metadata.kind === 'dsh-runtime-capsule') {
-          const prepared = await ensureRuntimeCapsule(root)
+          const prepared = await ensureRuntimeCapsule(root, { baseStateRoot: layout.baseStateRoot })
           layout = layoutForRoot(
             root,
             process.platform,
@@ -973,7 +973,7 @@ async function update(options) {
     try {
       const unchanged = error?.code === 'DSH_PROFILE_PREFLIGHT_FAILED'
       reportProgress({ phase: unchanged ? 'restarting-current' : 'restarting-previous' })
-      const restored = await ensureRuntimeCapsule(root)
+      const restored = await ensureRuntimeCapsule(root, { baseStateRoot: layout.baseStateRoot })
       layout = layoutForRoot(
         root,
         process.platform,
@@ -1124,10 +1124,10 @@ async function main() {
     else if (options.command === 'backup-data') result = await backupData(options)
     else if (options.command === 'inspect-data') result = await inspectData(options)
     else if (options.command === 'restore-data') result = await restoreData(options)
-    else if (options.command === 'runtime-cache-status') result = await runtimeCacheStatus(root)
+    else if (options.command === 'runtime-cache-status') result = await runtimeCacheStatus(root, { baseStateRoot: layout.baseStateRoot })
     else if (options.command === 'runtime-cache-clean') {
       await assertSharedComponentsIdle()
-      result = await cleanUnusedRuntimeCaches(root)
+      result = await cleanUnusedRuntimeCaches(root, { baseStateRoot: layout.baseStateRoot })
     }
     else if (options.command === 'update') result = await update(options)
     else throw new Error(`Unsupported command: ${options.command}`)

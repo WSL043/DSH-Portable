@@ -737,6 +737,27 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         webView.evaluateJavaScript("window.__DSH_PORTABLE_NATIVE__?.__emit(\(json));")
     }
 
+    private func normalizedCustomUpdateMirror(_ value: Any?) -> String? {
+        if value is NSNull { return "" }
+        guard let raw = value as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { return nil }
+        guard let url = URL(string: trimmed),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host?.lowercased(),
+              !host.isEmpty else { return nil }
+        let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        guard scheme == "https" || (scheme == "http" && isLoopback) else { return nil }
+        let absolute = url.absoluteString
+        return absolute.hasSuffix("/") ? absolute : absolute + "/"
+    }
+
     private func mergeLauncherPreferences(_ message: [String: Any]) {
         var settings: [String: Any] = [:]
         if let data = try? Data(contentsOf: launcherSettingsURL),
@@ -744,6 +765,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         settings["schemaVersion"] = 2
         for key in ["productUpdateCheckEnabled", "engineUpdateCheckEnabled", "taskNotificationsEnabled", "closeBehavior"] {
             if let value = message[key] { settings[key] = value }
+        }
+        if let keepCache = message["keepCacheInPortableFolder"] as? Bool {
+            settings["keepCacheInPortableFolder"] = keepCache
+        }
+        if let mirrorValue = message["customUpdateMirror"],
+           let normalizedMirror = normalizedCustomUpdateMirror(mirrorValue) {
+            settings["customUpdateMirror"] = normalizedMirror
         }
         settings["updateChannel"] = "stable"
         if let product = settings["productUpdateCheckEnabled"] as? Bool { settings["updateCheckEnabled"] = product }
@@ -922,9 +950,34 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         process.arguments = [cliURL.path] + arguments
         process.currentDirectoryURL = runtimeRoot
         var environment = ProcessInfo.processInfo.environment
-        if installedMode && environment["DSH_PORTABLE_STATE_ROOT"] == nil {
-            environment["DSH_PORTABLE_STATE_ROOT"] = FileManager.default.homeDirectoryForCurrentUser
+        let baseStateRoot: String
+        if let configured = environment["DSH_PORTABLE_STATE_ROOT"], !configured.isEmpty {
+            baseStateRoot = configured
+        } else if installedMode {
+            baseStateRoot = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/DeepSeek-Herness").path
+            environment["DSH_PORTABLE_STATE_ROOT"] = baseStateRoot
+        } else {
+            baseStateRoot = runtimeRoot.path
+        }
+        if (environment["DSH_PORTABLE_BASE_STATE_ROOT"] ?? "").isEmpty {
+            environment["DSH_PORTABLE_BASE_STATE_ROOT"] = baseStateRoot
+        }
+        let settingsURL = URL(fileURLWithPath: baseStateRoot).appendingPathComponent("data/launcher-settings.json")
+        let settings = (try? Data(contentsOf: settingsURL))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        if arguments.first != "start",
+           (environment["DSH_PORTABLE_UPDATE_MIRRORS"] ?? "").isEmpty,
+           let mirror = normalizedCustomUpdateMirror(settings?["customUpdateMirror"]),
+           !mirror.isEmpty {
+            environment["DSH_PORTABLE_UPDATE_MIRRORS"] = mirror
+        }
+        let portableCacheFlag = runtimeRoot.appendingPathComponent("portable-cache.flag").path
+        let keepCache = FileManager.default.fileExists(atPath: portableCacheFlag)
+            || (settings?["keepCacheInPortableFolder"] as? Bool == true)
+        if (environment["DSH_PORTABLE_DATA_ROOT"] ?? "").isEmpty, keepCache {
+            environment["DSH_PORTABLE_DATA_ROOT"] = URL(fileURLWithPath: baseStateRoot)
+                .appendingPathComponent("data/cache").path
         }
         process.environment = environment
         let output = Pipe()

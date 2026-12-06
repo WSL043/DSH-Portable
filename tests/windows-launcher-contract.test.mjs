@@ -403,3 +403,167 @@ test('the desktop loading surface scales with DPI and measures text height to av
   assert.match(chromeSource, /if \(desktopLoadingActive && launchPanel\.Visible\)\s*ApplyDesktopLoadingLayout\(newDpi\);/)
   assert.match(portableSource, /if \(desktopLoadingActive && launchPanel\.Visible\)\s*ApplyDesktopLoadingLayout\(DeviceDpi\);/)
 })
+
+test('PortableSettingsStore preserves bridge-owned and unknown JSON keys across native saves and validates mirrors', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await mkdtemp(path.join(os.tmpdir(), 'dsh-settings-store-'))
+  t.after(() => rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+  const cs = path.join(fixture, 'SettingsProbe.cs')
+  const exe = path.join(fixture, 'SettingsProbe.exe')
+  await writeFile(cs, `
+using System;
+using System.Collections.Generic;
+using System.IO;
+using DshPortable;
+
+internal static class SettingsProbe {
+  private static int Main(string[] args) {
+    try {
+      string root = args[0];
+      if (args.Length >= 3 && String.Equals(args[1], "worker", StringComparison.Ordinal)) {
+        string worker = args[2];
+        for (int index = 0; index < 15; index++) {
+          int captured = index;
+          PortableSettingsStore.UpdateLauncherSettings(root, settings => {
+            settings[worker + "_" + captured] = captured;
+          });
+        }
+        return 0;
+      }
+
+      string envStateRoot = Path.Combine(root, "environments", "work");
+      string baseState = PortableSettingsStore.ResolveBaseStateRoot(envStateRoot, "work");
+      if (!String.Equals(baseState, Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
+        throw new Exception("Base state root mismatch: " + baseState);
+
+      string nonEnvStateRoot = Path.Combine(root, "custom-area", "work");
+      string nonEnvResolved = PortableSettingsStore.ResolveBaseStateRoot(nonEnvStateRoot, "work");
+      if (!String.Equals(nonEnvResolved, Path.GetFullPath(nonEnvStateRoot), StringComparison.OrdinalIgnoreCase))
+        throw new Exception("ResolveBaseStateRoot stripped a path without an environments parent: " + nonEnvResolved);
+
+      string settingsFile = PortableSettingsStore.SettingsPath(baseState);
+      Directory.CreateDirectory(Path.GetDirectoryName(settingsFile));
+      string initialPayload = "{\\"schemaVersion\\":2,\\"keepCacheInPortableFolder\\":true,\\"customUpdateMirror\\":\\"http://127.0.0.1:4567/\\",\\"preferredCore\\":\\"0.2.2-rc.5\\",\\"coreRestore\\":{\\"version\\":\\"0.2.2-rc.5\\",\\"status\\":\\"awaiting-qualification\\"},\\"unknownFlag\\":42}\\n";
+      File.WriteAllText(settingsFile, initialPayload);
+
+      // Simulate a native-host tray save that only updates closeBehavior and update toggles.
+      PortableSettingsStore.UpdateLauncherSettings(baseState, settings => {
+        settings["closeBehavior"] = "exit";
+        settings["updateCheckEnabled"] = true;
+        settings["productUpdateCheckEnabled"] = true;
+        settings["engineUpdateCheckEnabled"] = false;
+        settings["taskNotificationsEnabled"] = false;
+      });
+
+      Dictionary<string, object> reloaded = PortableSettingsStore.ReadSettings(baseState);
+      if ((bool)reloaded["keepCacheInPortableFolder"] != true) throw new Exception("keepCacheInPortableFolder was lost");
+      if ((string)reloaded["customUpdateMirror"] != "http://127.0.0.1:4567/") throw new Exception("customUpdateMirror was lost");
+      if ((string)reloaded["preferredCore"] != "0.2.2-rc.5") throw new Exception("preferredCore was lost");
+      if (Convert.ToInt64(reloaded["unknownFlag"]) != 42L) throw new Exception("unknownFlag was lost");
+      Dictionary<string, object> coreRestore = reloaded["coreRestore"] as Dictionary<string, object>;
+      if (coreRestore == null || (string)coreRestore["status"] != "awaiting-qualification")
+        throw new Exception("coreRestore nested object was lost");
+      if (!PortableSettingsStore.IsPortableFolderCacheEnabled(root, baseState))
+        throw new Exception("IsPortableFolderCacheEnabled should be true");
+
+      // Verify ReadObject/UpdateLauncherSettings does NOT swallow lock errors or wipe keys when the existing file is locked.
+      using (FileStream exclusiveLock = new FileStream(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+        bool threwIo = false;
+        try {
+          PortableSettingsStore.UpdateLauncherSettings(baseState, settings => {
+            settings["closeBehavior"] = "tray";
+          });
+        } catch (IOException) {
+          threwIo = true;
+        }
+        if (!threwIo) throw new Exception("UpdateLauncherSettings swallowed IOException on locked settings file");
+      }
+      Dictionary<string, object> afterLock = PortableSettingsStore.ReadSettings(baseState);
+      if ((string)afterLock["preferredCore"] != "0.2.2-rc.5")
+        throw new Exception("Locked settings failure altered preferredCore");
+
+      string norm, err;
+      if (!PortableSettingsStore.TryNormalizeCustomUpdateMirror("https://mirror.example/sub", out norm, out err) || norm != "https://mirror.example/sub/")
+        throw new Exception("HTTPS mirror normalization failed: " + norm + " / " + err);
+      if (!PortableSettingsStore.TryNormalizeCustomUpdateMirror("http://localhost:8080/m", out norm, out err) || norm != "http://localhost:8080/m/")
+        throw new Exception("localhost HTTP mirror should be admitted: " + norm + " / " + err);
+      if (!PortableSettingsStore.TryNormalizeCustomUpdateMirror("http://[::1]:8080", out norm, out err) || norm != "http://[::1]:8080/")
+        throw new Exception("IPv6 loopback HTTP mirror should be admitted: " + norm + " / " + err);
+      if (PortableSettingsStore.TryNormalizeCustomUpdateMirror("http://127.0.0.2:8080/", out norm, out err))
+        throw new Exception("Non-127.0.0.1 loopback address 127.0.0.2 must be rejected");
+      if (PortableSettingsStore.TryNormalizeCustomUpdateMirror("http://insecure.example/m", out norm, out err))
+        throw new Exception("Non-loopback HTTP mirror must be rejected");
+      if (PortableSettingsStore.TryNormalizeCustomUpdateMirror("https://user:pass@mirror.example/", out norm, out err))
+        throw new Exception("Mirror with credentials must be rejected");
+
+      string[] envPlusDefaults = PortableSettingsStore.ResolveMirrorPrefixes("https://env.example", "", new string[] { "https://gh-proxy.com/" });
+      if (envPlusDefaults.Length != 2 || envPlusDefaults[0] != "https://env.example/" || envPlusDefaults[1] != "https://gh-proxy.com/")
+        throw new Exception("ResolveMirrorPrefixes dropped default fallbacks when DSH_PORTABLE_UPDATE_MIRRORS was set");
+      string[] disabled = PortableSettingsStore.ResolveMirrorPrefixes("off", "http://127.0.0.1:4567/", new string[] { "https://gh-proxy.com/" });
+      if (disabled.Length != 0)
+        throw new Exception("ResolveMirrorPrefixes must return empty array when set to off");
+      return 0;
+    } catch (Exception ex) {
+      Console.Error.WriteLine(ex.Message);
+      return 1;
+    }
+  }
+}
+`)
+  await execFileAsync(cscPath(), [
+    '/nologo', '/target:exe', '/platform:x64', '/optimize+',
+    '/reference:System.dll', '/reference:System.Core.dll',
+    `/out:${exe}`,
+    path.join(projectRoot, 'launcher', 'windows', 'PortableSettingsStore.cs'),
+    cs,
+  ], { windowsHide: true, timeout: 30000 })
+  await execFileAsync(exe, [fixture], { windowsHide: true, timeout: 15000 })
+
+  const concurrentRoot = path.join(fixture, 'concurrent-settings')
+  await mkdir(path.join(concurrentRoot, 'data'), { recursive: true })
+  await writeFile(
+    path.join(concurrentRoot, 'data', 'launcher-settings.json'),
+    JSON.stringify({ schemaVersion: 2, keepCacheInPortableFolder: true, preferredCore: '0.2.2-rc.5' }) + '\n',
+  )
+  await Promise.all(['alpha', 'beta'].map(worker =>
+    execFileAsync(exe, [concurrentRoot, 'worker', worker], { windowsHide: true, timeout: 15000 }),
+  ))
+  const mergedConcurrent = JSON.parse(await readFile(path.join(concurrentRoot, 'data', 'launcher-settings.json'), 'utf8'))
+  assert.equal(mergedConcurrent.keepCacheInPortableFolder, true)
+  assert.equal(mergedConcurrent.preferredCore, '0.2.2-rc.5')
+  for (const worker of ['alpha', 'beta']) {
+    for (let index = 0; index < 15; index++) {
+      assert.equal(mergedConcurrent[`${worker}_${index}`], index, `concurrent update lost ${worker}_${index}`)
+    }
+  }
+  const residual = (await readdir(path.join(concurrentRoot, 'data'))).filter(name => name.includes('.tmp') || name.includes('.bak'))
+  assert.deepEqual(residual, [], 'concurrent UpdateLauncherSettings must not leave .tmp or .bak files behind')
+})
+
+test('Windows host forwards base-state cache/mirror env and mounts legacy settings overlay safely', async () => {
+  const [dataSource, webviewSource, failureSource] = await Promise.all([
+    readFile(path.join(projectRoot, 'launcher', 'windows', 'LauncherWindow.Data.cs'), 'utf8'),
+    readFile(path.join(projectRoot, 'launcher', 'windows', 'LauncherWindow.WebView.cs'), 'utf8'),
+    readFile(path.join(projectRoot, 'launcher', 'windows', 'LauncherWindow.HostFailure.cs'), 'utf8'),
+  ])
+
+  assert.match(dataSource, /PortableSettingsStore\.UpdateLauncherSettings/)
+  assert.match(dataSource, /keepCacheInPortableFolder/)
+  assert.match(dataSource, /TryNormalizeCustomUpdateMirror/)
+
+  assert.match(webviewSource, /PortableSettingsStore\.ResolveBaseStateRoot\(stateRoot, environmentId\)/)
+  assert.match(webviewSource, /DSH_PORTABLE_BASE_STATE_ROOT/)
+  assert.match(webviewSource, /DSH_PORTABLE_DATA_ROOT/)
+  assert.match(webviewSource, /DSH_PORTABLE_WEBVIEW_CACHE/)
+  assert.match(webviewSource, /__DSH_PORTABLE_SHELL_SETTINGS__/)
+  assert.match(webviewSource, /data-dsh-portable-field/)
+  assert.match(webviewSource, /dsh-portable\/preferences/)
+
+  assert.match(failureSource, /DSH_PORTABLE_BASE_STATE_ROOT/)
+  assert.match(failureSource, /DSH_PORTABLE_DATA_ROOT/)
+  assert.match(failureSource, /DSH_PORTABLE_UPDATE_MIRRORS/)
+  assert.match(
+    failureSource,
+    /!String\.Equals\(command,\s*"start",\s*StringComparison\.Ordinal\)[\s\S]*DSH_PORTABLE_UPDATE_MIRRORS/,
+    'InvokePortableCli("start") must not freeze customUpdateMirror into DSH_PORTABLE_UPDATE_MIRRORS for long-lived portable-host',
+  )
+})

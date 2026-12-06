@@ -1,3 +1,4 @@
+import { bootstrapSourceFiles } from './helpers/bootstrap-source.mjs'
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -10,14 +11,15 @@ import test from 'node:test'
 
 const execFileAsync = promisify(execFile)
 const projectRoot = path.resolve(import.meta.dirname, '..')
-const bootstrapSource = path.join(projectRoot, 'launcher', 'windows', 'DSH-Bootstrap.cs')
+const bootstrapSources = bootstrapSourceFiles.map(filename => path.join(projectRoot, 'launcher', 'windows', filename))
 
 function cscPath() {
   const windows = process.env.WINDIR || 'C:\\Windows'
   return path.join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
 }
 
-async function compileBootstrap(output, source = bootstrapSource) {
+async function compileBootstrap(output, sources = bootstrapSources) {
+  const inputs = Array.isArray(sources) ? sources : [sources]
   await execFileAsync(cscPath(), [
     '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
     '/reference:System.dll', '/reference:System.Core.dll',
@@ -25,7 +27,7 @@ async function compileBootstrap(output, source = bootstrapSource) {
     '/reference:System.Net.Http.dll', '/reference:System.Runtime.Serialization.dll',
     '/reference:System.IO.Compression.dll',
     `/out:${output}`,
-    source,
+    ...inputs,
   ])
 }
 
@@ -113,13 +115,20 @@ internal static class HealthLauncher {
     const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
     const jwk = keys.publicKey.export({ format: 'jwk' })
     // Only this disposable test binary trusts the ephemeral key; production has no key override.
-    const source = (await readFile(bootstrapSource, 'utf8'))
+    const testBootstrap = path.join(root, 'test-bootstrap.cs')
+    const testMirrors = path.join(root, 'test-mirrors.cs')
+    const bootstrapText = (await readFile(path.join(projectRoot, 'launcher', 'windows', 'DSH-Bootstrap.cs'), 'utf8'))
+      .replace(/DefaultManifestUrl = "[^"]+"/, `DefaultManifestUrl = "https://127.0.0.1:${server.address().port}/unused"`)
+    const mirrorsText = (await readFile(path.join(projectRoot, 'launcher', 'windows', 'DSH-Bootstrap.Mirrors.cs'), 'utf8'))
       .replace(/PublicKeyX = "[a-f0-9]+"/, `PublicKeyX = "${Buffer.from(jwk.x, 'base64url').toString('hex')}"`)
       .replace(/PublicKeyY = "[a-f0-9]+"/, `PublicKeyY = "${Buffer.from(jwk.y, 'base64url').toString('hex')}"`)
-      .replace(/DefaultManifestUrl = "[^"]+"/, `DefaultManifestUrl = "https://127.0.0.1:${server.address().port}/unused"`)
-    const testSource = path.join(root, 'test-updater.cs')
-    await writeFile(testSource, source)
-    await compileBootstrap(executable, testSource)
+    await writeFile(testBootstrap, bootstrapText)
+    await writeFile(testMirrors, mirrorsText)
+    await compileBootstrap(executable, bootstrapSources.map(filename => {
+      if (filename.endsWith('DSH-Bootstrap.cs')) return testBootstrap
+      if (filename.endsWith('DSH-Bootstrap.Mirrors.cs')) return testMirrors
+      return filename
+    }))
     const manifest = Buffer.from(JSON.stringify({ schemaVersion: 1, version: '0.2.5', payloads: { windowsX64: {
       filename: 'payload.zip', url: `https://127.0.0.1:${server.address().port}/unused.zip`,
       bytes: payload.bytes.length, sha256: payload.sha256,

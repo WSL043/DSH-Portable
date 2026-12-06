@@ -15,7 +15,9 @@ const copy = () => structuredClone(frozen)
 
 test('the interface between the shell and the app still matches its frozen record', async () => {
   const record = await readContractRecord(root)
+  assert.equal(record.contract, 4)
   const scan = await scanShellContract(root)
+  assert.ok(scan.shell.file.includes('update-stages.mjs'))
   for (const command of ['list-updates', 'check-update', 'doctor']) {
     assert.ok(scan.app.cli.includes(command), 'bridge CLI extraction must include direct and shared-read calls: ' + command)
   }

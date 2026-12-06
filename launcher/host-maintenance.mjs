@@ -1,8 +1,23 @@
+import path from 'node:path'
 import { cleanUnusedRuntimeCaches } from './runtime-capsule.mjs'
 import { cleanProfileLogs } from './storage-maintenance.mjs'
 import { appendStartupTrace } from './startup-trace.mjs'
 
-export function scheduleHostMaintenance({ root, runtimeRoot, stateRoot, trace }, {
+function resolveBaseStateRoot(root, stateRoot, baseStateRoot, env = process.env) {
+  if (baseStateRoot) return path.resolve(baseStateRoot)
+  if (env?.DSH_PORTABLE_BASE_STATE_ROOT) return path.resolve(env.DSH_PORTABLE_BASE_STATE_ROOT)
+  if (stateRoot) {
+    const resolvedState = path.resolve(stateRoot)
+    const envId = String(env?.DSH_PORTABLE_ENVIRONMENT || '').trim().toLowerCase()
+    if (envId && envId !== 'default' && path.basename(path.dirname(resolvedState)).toLowerCase() === 'environments') {
+      return path.dirname(path.dirname(resolvedState))
+    }
+    return resolvedState
+  }
+  return root ? path.resolve(root) : undefined
+}
+
+export function scheduleHostMaintenance({ root, runtimeRoot, stateRoot, baseStateRoot, trace }, {
   delayMs = 60000, intervalMs = 6 * 60 * 60000,
   cleanRuntime = cleanUnusedRuntimeCaches,
   cleanUpdateOperations = async () => ({ removed: [], deferred: false }),
@@ -12,12 +27,19 @@ export function scheduleHostMaintenance({ root, runtimeRoot, stateRoot, trace },
   let stopped = false
   let running = false
   const controller = new AbortController()
+  const resolvedBaseStateRoot = resolveBaseStateRoot(root, stateRoot, baseStateRoot)
   const run = async () => {
     if (stopped || running) return
     running = true
     try {
       try {
-        const result = await cleanRuntime(root, { signal: controller.signal, budgetMs: 1000, maxEntries: 100000, measure: false })
+        const result = await cleanRuntime(root, {
+          signal: controller.signal,
+          budgetMs: 1000,
+          maxEntries: 100000,
+          measure: false,
+          ...(resolvedBaseStateRoot ? { baseStateRoot: resolvedBaseStateRoot } : {}),
+        })
         const failed = result.retained.filter(entry => entry.reason === 'cleanup-failed')
         if (result.removed.length || failed.length || result.limited) record('runtime-cache', 'maintenance-complete', {
           removed: result.removed.length,

@@ -661,6 +661,19 @@ export function buildDshEnv(layout, source = process.env) {
     DSH_TELEMETRY_MODE: 'DISABLED',
     PATH: [paths.dirname(layout.nodeExe), paths.dirname(layout.packageManagerBin), source.PATH ?? ''].filter(Boolean).join(separator),
   }
+  if (!String(source.DSH_PORTABLE_DATA_ROOT ?? '').trim()) {
+    let keepCacheInPortableFolder = existsSync(paths.join(layout.root, 'portable-cache.flag'))
+    if (!keepCacheInPortableFolder) {
+      try {
+        if (existsSync(layout.launcherSettings)) {
+          keepCacheInPortableFolder = JSON.parse(readFileSync(layout.launcherSettings, 'utf8'))?.keepCacheInPortableFolder === true
+        }
+      } catch {}
+    }
+    if (keepCacheInPortableFolder) {
+      environment.DSH_PORTABLE_DATA_ROOT = paths.join(layout.baseStateRoot, 'data', 'cache')
+    }
+  }
   try {
     const components = JSON.parse(readFileSync(paths.join(layout.root, 'licenses', 'COMPONENTS.json'), 'utf8'))
     if (typeof components.portableVersion === 'string') environment.DSH_PORTABLE_VERSION = components.portableVersion

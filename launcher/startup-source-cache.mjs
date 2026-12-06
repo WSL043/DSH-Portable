@@ -1,12 +1,159 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { zstdCompress, zstdDecompressSync } from 'node:zlib'
 
 const PACK_MAGIC = 'DSHSMALL'
 const PACK_PREFIX = 'startup-modules-'
+const PROFILE_INDEX_PREFIX = 'profile-index-'
+const IS_WINDOWS = process.platform === 'win32'
+
+function isEmptyAttributes(attributes) {
+  if (!attributes) return true
+  for (const key in attributes) {
+    if (Object.hasOwn(attributes, key)) return false
+  }
+  return true
+}
+
+function isOnlyJsonAttribute(attributes) {
+  if (!attributes || attributes.type !== 'json') return false
+  for (const key in attributes) {
+    if (Object.hasOwn(attributes, key) && key !== 'type') return false
+  }
+  return true
+}
+
+function hasStandardAttributes(attributes, format) {
+  return format === 'json' ? isOnlyJsonAttribute(attributes) : isEmptyAttributes(attributes)
+}
+
+function conditionsKey(conditions) {
+  return Array.isArray(conditions) && conditions.length > 0 ? conditions.join(',') : ''
+}
+
+function attributesKey(attributes) {
+  if (isEmptyAttributes(attributes)) return ''
+  if (isOnlyJsonAttribute(attributes)) return 'json'
+  return JSON.stringify(attributes)
+}
+
+function statStamp(filename) {
+  try {
+    const info = statSync(filename)
+    return `${info.size}:${Math.trunc(info.mtimeMs)}`
+  } catch {
+    return 'missing'
+  }
+}
+
+function recordNestedOwner(entryPath, nestedOwners) {
+  const prefix = 'app/node_modules/'
+  if (!entryPath.startsWith(prefix)) return
+  const rest = entryPath.slice(prefix.length)
+  const firstSlash = rest.indexOf('/')
+  if (firstSlash === -1) return
+  let pkgEnd = firstSlash
+  if (rest.startsWith('@')) {
+    const secondSlash = rest.indexOf('/', firstSlash + 1)
+    if (secondSlash === -1) return
+    pkgEnd = secondSlash
+  }
+  if (rest.indexOf('/node_modules/', pkgEnd) !== -1) {
+    nestedOwners.add(rest.slice(0, pkgEnd))
+  }
+}
+
+function preindexProfileNodeModules(capsuleSha, env, options) {
+  const started = performance.now()
+  const profileName = typeof options.profile === 'string' && options.profile ? options.profile : 'web'
+  const stateRoot = options.stateRoot || env.DSH_PORTABLE_STATE_ROOT || null
+  const dshHome = env.DSH_HOME
+    ? path.resolve(env.DSH_HOME)
+    : stateRoot
+      ? path.join(path.resolve(stateRoot), 'data', 'dsh-home')
+      : null
+  if (!dshHome) {
+    return {
+      profileReady: false,
+      profilePackages: 0,
+      profileStateKey: 'none',
+      profileIndexMs: 0,
+      profileIndexReused: false,
+    }
+  }
+  const profileDir = path.join(dshHome, 'profiles', profileName)
+  const modulesDir = path.join(profileDir, 'node_modules')
+  const manifestStamp = statStamp(path.join(profileDir, 'package.json'))
+  const lockStamp = statStamp(path.join(profileDir, 'pnpm-lock.yaml'))
+  const modulesStamp = statStamp(path.join(modulesDir, '.modules.yaml'))
+
+  const packageNames = []
+  let profileReady = false
+  try {
+    const entries = readdirSync(modulesDir, { withFileTypes: true })
+    profileReady = true
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+      if (entry.name.startsWith('@')) {
+        try {
+          const scopedEntries = readdirSync(path.join(modulesDir, entry.name), { withFileTypes: true })
+          for (const scoped of scopedEntries) {
+            if (!scoped.name.startsWith('.') && (scoped.isDirectory() || scoped.isSymbolicLink())) {
+              packageNames.push(`${entry.name}/${scoped.name}`)
+            }
+          }
+        } catch {}
+      } else {
+        packageNames.push(entry.name)
+      }
+    }
+  } catch {
+    profileReady = false
+  }
+  packageNames.sort()
+  const profileStateKey = createHash('sha256')
+    .update(JSON.stringify({ capsuleSha, profileName, manifestStamp, lockStamp, modulesStamp, packageNames }))
+    .digest('hex')
+    .slice(0, 16)
+
+  let profileIndexReused = false
+  const cacheDir = options.cacheDir ? path.resolve(options.cacheDir) : null
+  const markerFile = cacheDir ? path.join(cacheDir, `${PROFILE_INDEX_PREFIX}${capsuleSha}-${profileName}.json`) : null
+  if (markerFile) {
+    try {
+      const existing = JSON.parse(readFileSync(markerFile, 'utf8'))
+      if (existing?.schema === 1 && existing.capsuleSha256 === capsuleSha && existing.profileStateKey === profileStateKey) {
+        profileIndexReused = true
+      }
+    } catch {}
+    if (!profileIndexReused && (profileReady || manifestStamp !== 'missing')) {
+      try {
+        mkdirSync(cacheDir, { recursive: true })
+        const temporary = `${markerFile}.${process.pid}.tmp`
+        writeFileSync(temporary, JSON.stringify({
+          schema: 1,
+          capsuleSha256: capsuleSha,
+          profile: profileName,
+          profileStateKey,
+          profilePackages: packageNames.length,
+          profileReady,
+        }))
+        renameSync(temporary, markerFile)
+      } catch {}
+    }
+  }
+  return {
+    profileReady,
+    profilePackages: packageNames.length,
+    profileStateKey,
+    profileIndexMs: Math.round(performance.now() - started),
+    profileIndexReused,
+  }
+}
 
 // The hash-addressed runtime is immutable. Serve the modules a start actually loads from memory instead of the disk:
 // weak disks and antivirus scanners make hundreds of small reads slow.
@@ -22,13 +169,41 @@ const PACK_PREFIX = 'startup-modules-'
 export function startSourceCache(portableRoot, runtimeRoot, env = process.env, options = {}) {
   const started = performance.now()
   const sources = new Map()
-  const result = { status: 'skipped', files: 0, bytes: 0, hits: 0, servedBytes: 0, prepareMs: 0 }
+  const sourcesLower = IS_WINDOWS ? new Map() : null
+  const resolveCache = new Map()
+  const nestedOwners = new Set()
+  const result = {
+    status: 'skipped',
+    files: 0,
+    bytes: 0,
+    hits: 0,
+    servedBytes: 0,
+    prepareMs: 0,
+    resolveCalls: 0,
+    resolveCacheHits: 0,
+    resolveHookMs: 0,
+    loadCalls: 0,
+    loadHookMs: 0,
+    profileReady: false,
+    profilePackages: 0,
+    profileStateKey: 'none',
+    profileIndexMs: 0,
+    profileIndexReused: false,
+  }
+  let resolveHookAccMs = 0
+  let loadHookAccMs = 0
   let hook
   let learn = null
+  const onModuleMilestone = typeof options.onModuleMilestone === 'function' ? options.onModuleMilestone : null
   const finish = () => {
     hook?.deregister(); hook = undefined
     if (learn) { try { learn() } catch { /* the pack is an optimisation only */ } learn = null }
     sources.clear()
+    sourcesLower?.clear()
+    resolveCache.clear()
+    nestedOwners.clear()
+    result.resolveHookMs = Math.round(resolveHookAccMs)
+    result.loadHookMs = Math.round(loadHookAccMs)
     return { ...result }
   }
   if (env.DSH_PORTABLE_STARTUP_SOURCE_CACHE === '0' || !runtimeRoot) return { result, finish }
@@ -37,7 +212,29 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
     if (!/^[a-f0-9]{64}$/.test(manifest.sha256) || path.basename(runtimeRoot) !== manifest.sha256) return { result, finish }
     // Node resolves module URLs through directory aliases (notably /var on macOS). Resolve the root once, rather than
     // doing filesystem IO per module.
+    const resolvedRoot = path.resolve(runtimeRoot)
     const canonicalRoot = realpathSync(runtimeRoot)
+    const rootAliasActive = resolvedRoot !== canonicalRoot
+    const resolvedPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : `${resolvedRoot}${path.sep}`
+    const canonicalPrefix = canonicalRoot.endsWith(path.sep) ? canonicalRoot : `${canonicalRoot}${path.sep}`
+    const appModulesPrefix = path.join(canonicalRoot, 'app', 'node_modules') + path.sep
+    const appModulesPrefixLower = IS_WINDOWS ? appModulesPrefix.toLowerCase() : ''
+
+    const normalizeFilename = filename => {
+      if (rootAliasActive && filename.startsWith(resolvedPrefix)) {
+        return `${canonicalPrefix}${filename.slice(resolvedPrefix.length)}`
+      }
+      return filename
+    }
+    const indexSource = (filename, entry) => {
+      sources.set(filename, entry)
+      if (sourcesLower) sourcesLower.set(filename.toLowerCase(), entry)
+    }
+    const lookupSource = filename => {
+      const normalized = normalizeFilename(filename)
+      return sources.get(normalized) ?? (sourcesLower ? sourcesLower.get(normalized.toLowerCase()) : undefined)
+    }
+
     const cacheDir = options.cacheDir ? path.resolve(options.cacheDir) : null
     const packFile = cacheDir ? path.join(cacheDir, `${PACK_PREFIX}${manifest.sha256}.pack`) : null
     let payload
@@ -56,7 +253,9 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
       payload = pack.payload
       fromPack = true
       for (const entry of pack.entries) {
-        sources.set(path.resolve(canonicalRoot, ...entry.path.split('/')), { offset: entry.offset, end: entry.end, format: entry.format })
+        recordNestedOwner(entry.path, nestedOwners)
+        const filename = path.resolve(canonicalRoot, ...entry.path.split('/'))
+        indexSource(filename, { filename, offset: entry.offset, end: entry.end, format: entry.format })
         result.files++
         result.bytes += entry.end - entry.offset
       }
@@ -78,10 +277,11 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
         }
         if (entry.path.startsWith('app/node_modules/') && /\.(?:mjs|cjs|js|json)$/.test(entry.path)
           && !entry.path.split('/').some(part => part === '..' || part === '.')) {
+          recordNestedOwner(entry.path, nestedOwners)
           const filename = path.resolve(canonicalRoot, ...entry.path.split('/'))
           // Index byte ranges, then decode only modules actually requested. Eager decoding also loads unused
           // package-manager/tooling sources into V8.
-          sources.set(filename, { offset, end })
+          indexSource(filename, { filename, offset, end })
           sourceRanges.push({ path: entry.path, filename, offset, end })
           result.files++
           result.bytes += entry.size
@@ -103,36 +303,129 @@ export function startSourceCache(portableRoot, runtimeRoot, env = process.env, o
         }
       }
     }
-    hook = registerHooks({ load(url, context, nextLoad) {
-      const attributes = context.importAttributes || {}
-      const standardAttributes = context.format === 'json'
-        ? attributes.type === 'json' && Object.keys(attributes).length === 1
-        : Object.keys(attributes).length === 0
-      if (standardAttributes && url.startsWith('file:')) {
-        const filename = fileURLToPath(url)
-        const range = sources.get(filename)
-        const format = context.format ?? range?.format
-        if (range !== undefined && ['module', 'commonjs', 'json'].includes(format)) {
-          // The gap between the import start and the first served module is loader work; the span
-          // between the first and last hit is the module-read window. Both land in the
-          // "startup-source-cache-released" trace so a slow start is attributable without guessing.
-          const hitAt = Math.round(performance.now() - started)
-          if (result.hits === 0) result.firstHitMs = hitAt
-          result.lastHitMs = hitAt
-          result.hits++
-          result.servedBytes += range.end - range.offset
-          if (!fromPack) loaded.add(filename)
-          return { format, source: payload.toString('utf8', range.offset, range.end), shortCircuit: true }
-        }
-        if (/(?:^|[\\/])dsh-home[\\/]profiles[\\/]/.test(filename)) {
-          const profileAt = Math.round(performance.now() - started)
-          if (result.firstProfileModuleMs === undefined) result.firstProfileModuleMs = profileAt
-          result.lastProfileModuleMs = profileAt
-          result.profileModuleMisses = (result.profileModuleMisses || 0) + 1
-        }
+
+    Object.assign(result, preindexProfileNodeModules(manifest.sha256, env, options))
+    result.capsuleSha = manifest.sha256.slice(0, 12)
+
+    const isInsideAppModules = filename => IS_WINDOWS
+      ? filename.toLowerCase().startsWith(appModulesPrefixLower)
+      : filename.startsWith(appModulesPrefix)
+
+    const packageOwnerFor = filename => {
+      const relative = filename.slice(appModulesPrefix.length)
+      const firstSep = relative.indexOf(path.sep)
+      if (firstSep === -1) return null
+      if (relative.startsWith('@')) {
+        const secondSep = relative.indexOf(path.sep, firstSep + 1)
+        if (secondSep === -1) return null
+        return relative.slice(0, secondSep).replaceAll('\\', '/')
       }
-      return nextLoad(url, context)
-    } })
+      return relative.slice(0, firstSep)
+    }
+
+    const extensionFormat = (filename, range) => {
+      if (filename.endsWith('.mjs')) return 'module'
+      if (filename.endsWith('.cjs')) return 'commonjs'
+      if (filename.endsWith('.json')) return 'json'
+      if (filename.endsWith('.js')) return range?.format
+      return undefined
+    }
+
+    hook = registerHooks({
+      resolve(specifier, context, nextResolve) {
+        const begin = performance.now()
+        result.resolveCalls++
+        try {
+          if (specifier.startsWith('node:') || specifier.startsWith('data:')) {
+            return nextResolve(specifier, context)
+          }
+          const parentURL = context.parentURL
+          if (parentURL && parentURL.startsWith('file:')) {
+            const parentFile = normalizeFilename(fileURLToPath(parentURL))
+            if (isInsideAppModules(parentFile) && !specifier.includes('?') && !specifier.includes('#')) {
+              const attributes = context.importAttributes
+              if (specifier.startsWith('./') || specifier.startsWith('../')) {
+                if (isEmptyAttributes(attributes) || isOnlyJsonAttribute(attributes)) {
+                  const candidate = path.resolve(path.dirname(parentFile), specifier)
+                  const range = lookupSource(candidate)
+                  if (range !== undefined) {
+                    const format = extensionFormat(range.filename, range)
+                    if (format === 'module' || format === 'commonjs' || format === 'json') {
+                      result.resolveCacheHits++
+                      return {
+                        url: pathToFileURL(range.filename).href,
+                        format,
+                        importAttributes: attributes,
+                        shortCircuit: true,
+                      }
+                    }
+                  }
+                }
+              } else if (!specifier.startsWith('/') && !specifier.includes(':')) {
+                const owner = packageOwnerFor(parentFile)
+                if (owner && !nestedOwners.has(owner)) {
+                  const cacheKey = `${owner}\0${specifier}\0${conditionsKey(context.conditions)}\0${attributesKey(attributes)}`
+                  const cached = resolveCache.get(cacheKey)
+                  if (cached !== undefined) {
+                    result.resolveCacheHits++
+                    return { ...cached, shortCircuit: true }
+                  }
+                  const resolved = nextResolve(specifier, context)
+                  if (resolved?.url?.startsWith('file:')) {
+                    resolveCache.set(cacheKey, {
+                      url: resolved.url,
+                      format: resolved.format,
+                      importAttributes: resolved.importAttributes,
+                    })
+                  }
+                  return resolved
+                }
+              }
+            }
+          }
+          return nextResolve(specifier, context)
+        } finally {
+          resolveHookAccMs += performance.now() - begin
+          result.resolveHookMs = Math.round(resolveHookAccMs)
+        }
+      },
+      load(url, context, nextLoad) {
+        const begin = performance.now()
+        result.loadCalls++
+        try {
+          if (url.startsWith('file:') && hasStandardAttributes(context.importAttributes, context.format)) {
+            const filename = fileURLToPath(url)
+            if (onModuleMilestone) {
+              try { onModuleMilestone(filename) } catch {}
+            }
+            const range = lookupSource(filename)
+            const format = context.format ?? range?.format
+            if (range !== undefined && (format === 'module' || format === 'commonjs' || format === 'json')) {
+              // The gap between the import start and the first served module is loader work; the span
+              // between the first and last hit is the module-read window. Both land in the
+              // "startup-source-cache-released" trace so a slow start is attributable without guessing.
+              const hitAt = Math.round(performance.now() - started)
+              if (result.hits === 0) result.firstHitMs = hitAt
+              result.lastHitMs = hitAt
+              result.hits++
+              result.servedBytes += range.end - range.offset
+              if (!fromPack) loaded.add(range.filename)
+              return { format, source: payload.toString('utf8', range.offset, range.end), shortCircuit: true }
+            }
+            if (/(?:^|[\\/])dsh-home[\\/]profiles[\\/]/.test(filename)) {
+              const profileAt = Math.round(performance.now() - started)
+              if (result.firstProfileModuleMs === undefined) result.firstProfileModuleMs = profileAt
+              result.lastProfileModuleMs = profileAt
+              result.profileModuleMisses = (result.profileModuleMisses || 0) + 1
+            }
+          }
+          return nextLoad(url, context)
+        } finally {
+          loadHookAccMs += performance.now() - begin
+          result.loadHookMs = Math.round(loadHookAccMs)
+        }
+      },
+    })
     if (!fromPack && packFile) {
       // Copy out only what this start loaded, so the 350 MB payload can be released before the (asynchronous) write.
       learn = () => {

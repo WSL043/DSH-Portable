@@ -1,3 +1,4 @@
+import { readBootstrapSource } from './helpers/bootstrap-source.mjs'
 import { readLauncherSource } from './helpers/launcher-source.mjs'
 import { readNativeWorkflow } from './helpers/read-native-workflow.mjs'
 import assert from 'node:assert/strict'
@@ -381,7 +382,7 @@ test('publishing separates beginner downloads from machine update assets', async
     read('scripts/build-windows.ps1'),
     read('scripts/build-macos.sh'),
     read('launcher/update-core.mjs'),
-    read('launcher/windows/DSH-Bootstrap.cs'),
+    readBootstrapSource(),
   ])
 
   assert.match(workflow, /workflow_dispatch:/)
@@ -573,7 +574,7 @@ test('desktop icons are derived from the pinned official DSH mark', async () => 
 
 test('Windows package exposes real GUI executables with matching icon and an isolated portable launch', async () => {
   const source = await readLauncherSource()
-  const bootstrap = await read('launcher/windows/DSH-Bootstrap.cs')
+  const bootstrap = await readBootstrapSource()
   const manifest = await read('launcher/windows/DSH-Portable.manifest')
   const build = await read('scripts/build-windows.ps1')
   const policy = classifyProductVersion(JSON.parse(await read('package.json')).version)
@@ -646,7 +647,11 @@ test('Windows package exposes real GUI executables with matching icon and an iso
   assert.doesNotMatch(build, /Stop DeepSeek-Herness\.exe/)
   assert.match(build, /DSH-Portable-windows-x64-offline\.zip/)
   assert.match(build, /PreviewAppSource[\s\S]+stage-local-integrations\.mjs/)
+  assert.match(build, /PortableSettingsStore\.cs/)
   assert.match(build, /DSH-Bootstrap\.cs/)
+  assert.match(build, /DSH-Bootstrap\.Mirrors\.cs/)
+  assert.match(build, /DSH-Bootstrap\.Offline\.cs/)
+  assert.match(build, /DSH-Bootstrap\.WebView\.cs/)
   assert.match(build, /DSH-FullUpdater\.exe/)
   assert.match(build, /portable-manifest\.json/)
   assert.match(build, /releases\/download\/v\$PortableVersion\/DSH-Portable-windows-x64-offline\.zip/)
@@ -936,6 +941,11 @@ test('macOS package is a movable signed app shell for both supported architectur
     pendingRunIndex >= 0 && pendingClearIndex > pendingRunIndex,
     'a failed macOS update must remain scheduled for the following launch',
   )
+  assert.match(app, /DSH_PORTABLE_UPDATE_MIRRORS/)
+  assert.match(app, /DSH_PORTABLE_DATA_ROOT/)
+  const linux = await read('launcher/linux/src/main.rs')
+  assert.match(linux, /DSH_PORTABLE_UPDATE_MIRRORS/)
+  assert.match(linux, /DSH_PORTABLE_DATA_ROOT/)
 })
 
 test('scheduled core publication can stop after producing the engine component', async () => {

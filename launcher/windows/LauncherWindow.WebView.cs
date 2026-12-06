@@ -129,6 +129,7 @@ namespace DshPortable
                 + "};"
                 + "Object.defineProperty(window,'__DSH_PORTABLE_NATIVE__',{configurable:false,value:Object.freeze(native)});"
                 + "})();");
+            await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BuildPortableShellSettingsScript());
             webView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             webView.CoreWebView2.NavigationStarting += OnNavigationStarting;
             webView.CoreWebView2.DownloadStarting += OnDownloadStarting;
@@ -201,7 +202,15 @@ namespace DshPortable
                 start.RedirectStandardError = true;
                 start.StandardOutputEncoding = Encoding.UTF8;
                 start.StandardErrorEncoding = Encoding.UTF8;
+                string baseStateRoot = PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId);
                 start.EnvironmentVariables["DSH_PORTABLE_STATE_ROOT"] = stateRoot;
+                start.EnvironmentVariables["DSH_PORTABLE_BASE_STATE_ROOT"] = baseStateRoot;
+                if (IsPortableFolderCacheEnabled() || !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DSH_PORTABLE_DATA_ROOT")))
+                {
+                    string portableDataRoot = ResolvePortableDataRoot();
+                    start.EnvironmentVariables["DSH_PORTABLE_DATA_ROOT"] = portableDataRoot;
+                    start.EnvironmentVariables["DSH_PORTABLE_WEBVIEW_CACHE"] = Path.Combine(portableDataRoot, "webview2-cache");
+                }
                 start.EnvironmentVariables["DSH_PORTABLE_STARTUP_ID"] = startupId;
                 start.EnvironmentVariables["DSH_PORTABLE_STARTUP_STARTED_AT"] = startupStartedAt.ToString(CultureInfo.InvariantCulture);
                 using (var process = Process.Start(start))
@@ -601,24 +610,17 @@ namespace DshPortable
                 return Path.GetFullPath(configured).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
             if (IsPortableFolderCacheEnabled())
-                return Path.Combine(Path.GetFullPath(stateRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), "data", "cache");
+            {
+                string baseStateRoot = PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId);
+                return Path.Combine(baseStateRoot, "data", "cache");
+            }
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DSH-Portable");
         }
 
         private bool IsPortableFolderCacheEnabled()
         {
-            try
-            {
-                if (File.Exists(Path.Combine(root, "portable-cache.flag"))) return true;
-                string settingsPath = Path.Combine(stateRoot, "data", "launcher-settings.json");
-                if (!File.Exists(settingsPath)) return false;
-                Dictionary<string, object> settings = json.DeserializeObject(File.ReadAllText(settingsPath, Encoding.UTF8)) as Dictionary<string, object>;
-                return settings != null && settings.ContainsKey("keepCacheInPortableFolder") && settings["keepCacheInPortableFolder"] is bool && (bool)settings["keepCacheInPortableFolder"];
-            }
-            catch
-            {
-                return false;
-            }
+            string baseStateRoot = PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId);
+            return PortableSettingsStore.IsPortableFolderCacheEnabled(root, baseStateRoot);
         }
 
         private string ResolveLauncherLogDirectory()
@@ -690,6 +692,138 @@ namespace DshPortable
             return Uri.TryCreate(value, UriKind.Absolute, out parsed)
                 && parsed.Scheme == Uri.UriSchemeHttp && parsed.IsLoopback
                 && parsed.Port >= 3080 && parsed.Port <= 3180;
+        }
+
+        private string BuildPortableShellSettingsScript()
+        {
+            string baseStateRoot = PortableSettingsStore.ResolveBaseStateRoot(stateRoot, environmentId);
+            Dictionary<string, object> snapshot = PortableSettingsStore.ReadEffectiveSettingsSnapshot(baseStateRoot);
+            Dictionary<string, string> labels = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "keepCacheLabel", L("将运行与浏览器缓存保存在便携目录内", "Keep runtime and browser cache in the portable folder") },
+                { "keepCacheHint", L("避免向 C 盘用户目录写入 WebView2 与运行环境缓存（重启后生效）。", "Avoids writing WebView2 and runtime cache to the user directory (takes effect after restart).") },
+                { "on", L("开启", "On") },
+                { "off", L("关闭", "Off") },
+                { "customMirrorLabel", L("自定义下载镜像 / 加速站（可选）", "Custom download mirror (optional)") },
+                { "customMirrorHint", L("填写 HTTPS 或本机回环 HTTP 加速前缀后优先走该地址下载更新；留空则恢复默认策略。", "HTTPS or loopback HTTP GitHub proxy prefix tried first when downloading updates. Leave blank to use defaults.") },
+                { "customMirrorPlaceholder", "https://your-mirror.example/" },
+                { "save", L("保存", "Save") },
+                { "saved", L("下载镜像设置已保存。", "Download mirror saved.") },
+                { "invalidMirror", L("请输入有效的 HTTPS 或本机回环 HTTP 镜像地址（不能包含空格、凭据或查询参数）。", "Enter a valid HTTPS or loopback HTTP mirror URL without whitespace, credentials, or query parameters.") },
+            };
+            string settingsJson = json.Serialize(snapshot);
+            string labelsJson = json.Serialize(labels);
+            return "(()=>{"
+                + "if(!window.__DSH_PORTABLE_SHELL_SETTINGS__){"
+                + "Object.defineProperty(window,'__DSH_PORTABLE_SHELL_SETTINGS__',{configurable:true,writable:true,value:" + settingsJson + "});"
+                + "}"
+                + "const labels=" + labelsJson + ";"
+                + "const postPreferences=(patch)=>{"
+                + "const state=Object.assign({},window.__DSH_PORTABLE_SHELL_SETTINGS__||{},patch);"
+                + "window.__DSH_PORTABLE_SHELL_SETTINGS__=state;"
+                + "const bridge=window.__DSH_PORTABLE_NATIVE__||(window.chrome&&window.chrome.webview);"
+                + "if(bridge&&typeof bridge.postMessage==='function'){"
+                + "bridge.postMessage(Object.assign({type:'dsh-portable/preferences',schemaVersion:1},patch));"
+                + "}"
+                + "};"
+                + "const normalizeMirror=(raw)=>{"
+                + "const trimmed=String(raw==null?'':raw).trim();"
+                + "if(!trimmed)return{ok:true,value:''};"
+                + "if(/\\s/.test(trimmed))return{ok:false};"
+                + "try{"
+                + "const parsed=new URL(trimmed);"
+                + "const host=String(parsed.hostname||'').toLowerCase();"
+                + "const isLoopback=host==='127.0.0.1'||host==='localhost'||host==='::1'||host==='[::1]';"
+                + "if((parsed.protocol!=='https:'&&!(parsed.protocol==='http:'&&isLoopback))||parsed.username||parsed.password||parsed.search||parsed.hash)return{ok:false};"
+                + "return{ok:true,value:parsed.href.endsWith('/')?parsed.href:parsed.href+'/'};"
+                + "}catch(_){return{ok:false};}"
+                + "};"
+                + "const ensureOverlay=()=>{"
+                + "if(!document.body)return;"
+                + "const current=window.__DSH_PORTABLE_SHELL_SETTINGS__||{};"
+                + "if(!document.querySelector('[data-dsh-portable-field=\"keepCacheInPortableFolder\"]')&&!document.querySelector('[data-dsh-portable-legacy-field=\"keepCacheInPortableFolder\"]')){"
+                + "const cards=document.querySelectorAll('.dshPortableCard');"
+                + "for(let i=0;i<cards.length;i++){"
+                + "const card=cards[i];"
+                + "if(card.classList.contains('dshPortableCardRows'))continue;"
+                + "const selectors=card.querySelectorAll('button.dshPortableSelector');"
+                + "const nonSelectorButtons=Array.from(card.querySelectorAll('button')).filter(b=>!b.classList.contains('dshPortableSelector'));"
+                + "if(selectors.length===2&&nonSelectorButtons.length===0){"
+                + "const row=document.createElement('div');"
+                + "row.setAttribute('data-dsh-portable-legacy-field','keepCacheInPortableFolder');"
+                + "row.style.cssText='display:flex;gap:8px;align-items:center;padding:16px 0;border-bottom:.5px solid var(--dsw-alias-border-l2);flex-wrap:wrap';"
+                + "const textBox=document.createElement('div');"
+                + "textBox.style.cssText='display:flex;flex:1 1 260px;min-width:0;flex-direction:column;gap:4px;padding-right:32px';"
+                + "const title=document.createElement('div');"
+                + "title.style.cssText='color:var(--dsw-alias-label-primary);font-size:14px;font-weight:400;line-height:22px';"
+                + "title.textContent=labels.keepCacheLabel;"
+                + "const hint=document.createElement('div');"
+                + "hint.style.cssText='color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px';"
+                + "hint.textContent=labels.keepCacheHint;"
+                + "textBox.appendChild(title);textBox.appendChild(hint);"
+                + "const toggle=document.createElement('button');"
+                + "toggle.type='button';toggle.className='dshPortableSelector';"
+                + "toggle.setAttribute('role','switch');toggle.setAttribute('aria-label',labels.keepCacheLabel);"
+                + "const syncToggle=(enabled)=>{toggle.setAttribute('aria-checked',enabled?'true':'false');toggle.textContent=enabled?labels.on:labels.off;};"
+                + "syncToggle(current.keepCacheInPortableFolder===true);"
+                + "toggle.addEventListener('click',()=>{"
+                + "const next=!(window.__DSH_PORTABLE_SHELL_SETTINGS__&&window.__DSH_PORTABLE_SHELL_SETTINGS__.keepCacheInPortableFolder===true);"
+                + "syncToggle(next);postPreferences({keepCacheInPortableFolder:next});"
+                + "});"
+                + "row.appendChild(textBox);row.appendChild(toggle);"
+                + "const lastRow=card.lastElementChild;"
+                + "if(lastRow)card.insertBefore(row,lastRow);else card.appendChild(row);"
+                + "break;"
+                + "}"
+                + "}"
+                + "}"
+                + "if(!document.querySelector('[data-dsh-portable-field=\"customUpdateMirror\"]')&&!document.querySelector('[data-dsh-portable-legacy-field=\"customUpdateMirror\"]')){"
+                + "const updateCards=document.querySelectorAll('section.dshPortableCard.dshPortableCardRows');"
+                + "if(updateCards.length>0){"
+                + "const updatesSection=updateCards[0].parentElement;"
+                + "if(updatesSection&&!updatesSection.querySelector('input[type=\"url\"]')){"
+                + "const row=document.createElement('div');"
+                + "row.setAttribute('data-dsh-portable-legacy-field','customUpdateMirror');"
+                + "row.style.cssText='display:flex;gap:8px;align-items:center;padding:16px 0;border-bottom:.5px solid var(--dsw-alias-border-l2);flex-wrap:wrap';"
+                + "const textBox=document.createElement('div');"
+                + "textBox.style.cssText='display:flex;flex:1 1 260px;min-width:0;flex-direction:column;gap:4px;padding-right:32px';"
+                + "const title=document.createElement('div');"
+                + "title.style.cssText='color:var(--dsw-alias-label-primary);font-size:14px;font-weight:400;line-height:22px';"
+                + "title.textContent=labels.customMirrorLabel;"
+                + "const hint=document.createElement('div');"
+                + "hint.style.cssText='color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px';"
+                + "hint.textContent=labels.customMirrorHint;"
+                + "const status=document.createElement('div');"
+                + "status.setAttribute('role','status');"
+                + "status.style.cssText='color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;margin-top:8px;word-break:break-word;display:none';"
+                + "textBox.appendChild(title);textBox.appendChild(hint);textBox.appendChild(status);"
+                + "const actions=document.createElement('div');"
+                + "actions.style.cssText='display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;flex:0 1 auto;max-width:100%';"
+                + "const input=document.createElement('input');"
+                + "input.type='url';input.placeholder=labels.customMirrorPlaceholder;input.setAttribute('aria-label',labels.customMirrorLabel);"
+                + "input.value=String(current.customUpdateMirror||'');"
+                + "input.style.cssText='min-width:220px;padding:4px 8px;border-radius:6px;border:1px solid var(--border, #d0d7de);background:transparent;color:inherit;font-size:12px';"
+                + "const button=document.createElement('button');"
+                + "button.type='button';button.className='dshPortableSelector';button.textContent=labels.save;"
+                + "button.addEventListener('click',()=>{"
+                + "const parsed=normalizeMirror(input.value);"
+                + "if(!parsed.ok){status.style.display='block';status.textContent=labels.invalidMirror;return;}"
+                + "input.value=parsed.value;"
+                + "postPreferences({customUpdateMirror:parsed.value});"
+                + "status.style.display='block';status.textContent=labels.saved;"
+                + "});"
+                + "actions.appendChild(input);actions.appendChild(button);"
+                + "row.appendChild(textBox);row.appendChild(actions);"
+                + "updatesSection.appendChild(row);"
+                + "}"
+                + "}"
+                + "}"
+                + "};"
+                + "let scheduled=false;"
+                + "const schedule=()=>{if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;ensureOverlay();});};"
+                + "const start=()=>{if(!document.body){setTimeout(start,25);return;}ensureOverlay();new MutationObserver(()=>{schedule();}).observe(document.body,{childList:true,subtree:true});};"
+                + "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();"
+                + "})();";
         }
 
     }

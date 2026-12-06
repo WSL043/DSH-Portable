@@ -180,6 +180,7 @@
       "update-mirrors.mjs",
       "update-preflight.mjs",
       "update-signature.mjs",
+      "update-stages.mjs",
       "webview-cache.mjs",
       "webview-runtime.mjs"
     ],

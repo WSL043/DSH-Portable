@@ -1,3 +1,4 @@
+import { readBootstrapSource } from './helpers/bootstrap-source.mjs'
 import { readLauncherSource } from './helpers/launcher-source.mjs'
 import { readNativeWorkflow } from './helpers/read-native-workflow.mjs'
 import assert from 'node:assert/strict'
@@ -80,7 +81,7 @@ test('Windows overlaps cold WebView2 initialization with the first DSH start', a
 test('Windows recovers a bounded WebView2 resource-in-use race after an update restart', async () => {
   const [source, bootstrap, upgradeSmoke] = await Promise.all([
     readLauncherSource(),
-    readFile(path.join(projectRoot, 'launcher', 'windows', 'DSH-Bootstrap.cs'), 'utf8'),
+    readBootstrapSource(),
     readFile(path.join(projectRoot, 'scripts', 'smoke-windows-version-upgrade.mjs'), 'utf8'),
   ])
 

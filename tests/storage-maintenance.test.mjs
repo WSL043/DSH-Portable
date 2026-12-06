@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, readFile, utimes, access, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -97,4 +98,102 @@ test('portable cache mode also reclaims unleased legacy system runtime caches wh
   await access(legacyLeased)
   await assert.rejects(access(legacyCurrent), { code: 'ENOENT' })
   await assert.rejects(access(legacyStale), { code: 'ENOENT' })
+})
+
+test('portable cache GC cleans strictly this installation retired webview2 dir and leaves other instances untouched', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'portable-scoped-webview-gc-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const localAppData = path.join(root, 'mock-localappdata')
+  const portableRoot = path.join(root, 'portable')
+  const baseStateRoot = path.join(root, 'external-state')
+  const envStateRoot = path.join(baseStateRoot, 'environments', 'research')
+  await mkdir(path.join(portableRoot, 'data'), { recursive: true })
+  await mkdir(path.join(baseStateRoot, 'data'), { recursive: true })
+  await mkdir(path.join(envStateRoot, 'data'), { recursive: true })
+
+  const thisInstanceId = '11111111111111111111111111111111'
+  const otherInstanceId = '22222222222222222222222222222222'
+  const otherLocationKey = '99999999999999999999999999999999'
+  await writeFile(path.join(portableRoot, 'data', 'portable-instance.id'), `${thisInstanceId}\n`)
+  await writeFile(path.join(baseStateRoot, 'data', 'launcher-settings.json'), JSON.stringify({ keepCacheInPortableFolder: true }))
+
+  const resolvedRoot = process.platform === 'win32' ? path.win32.resolve(portableRoot) : path.resolve(portableRoot)
+  const thisLocationKey = createHash('sha256').update(resolvedRoot.toUpperCase(), 'utf8').digest().subarray(0, 16).toString('hex')
+  const thisUserDataDir = path.join(localAppData, 'DSH-Portable', 'webview2', thisInstanceId, thisLocationKey)
+  const otherLocSameInstanceDir = path.join(localAppData, 'DSH-Portable', 'webview2', thisInstanceId, otherLocationKey)
+  const decoyDailyDir = path.join(localAppData, 'DSH-Portable', 'webview2', otherInstanceId, otherLocationKey)
+
+  await mkdir(path.join(thisUserDataDir, 'EBWebView'), { recursive: true })
+  await mkdir(path.join(otherLocSameInstanceDir, 'EBWebView'), { recursive: true })
+  await mkdir(path.join(decoyDailyDir, 'EBWebView'), { recursive: true })
+  await writeFile(path.join(thisUserDataDir, 'EBWebView', 'dummy.bin'), 'retired')
+  await writeFile(path.join(otherLocSameInstanceDir, 'EBWebView', 'keep-loc.bin'), 'other-location')
+  await writeFile(path.join(decoyDailyDir, 'EBWebView', 'daily-keep.bin'), 'daily-dsh')
+
+  const env = {
+    ...process.env,
+    LOCALAPPDATA: localAppData,
+    DSH_PORTABLE_RUNTIME_CACHE: '',
+    DSH_PORTABLE_WEBVIEW_CACHE: '',
+    DSH_PORTABLE_BASE_STATE_ROOT: baseStateRoot,
+    DSH_PORTABLE_DATA_ROOT: path.join(baseStateRoot, 'data', 'cache'),
+  }
+  const cleanLogs = async () => ({ removed: 0, deferred: 0, limited: false, failures: [] })
+
+  // Active msedgewebview2.exe referencing this retired directory must defer GC.
+  const activeResult = await cleanRetainedStorage({ root: portableRoot, stateRoot: envStateRoot, baseStateRoot }, {
+    env,
+    cleanLogs,
+    inspectWebViewUserDataProcesses: async () => [{
+      ProcessId: 9001,
+      Name: 'msedgewebview2.exe',
+      CommandLine: `"msedgewebview2.exe" --user-data-dir="${path.join(thisUserDataDir, 'environments', 'research')}"`,
+    }],
+  })
+  assert.equal(activeResult.complete, false)
+  assert.equal(activeResult.deferred, 1)
+  assert.equal(activeResult.webviews, 0)
+  await access(path.join(thisUserDataDir, 'EBWebView', 'dummy.bin'))
+
+  // Unreadable CommandLine must fail closed and defer GC.
+  const unreadableResult = await cleanRetainedStorage({ root: portableRoot, stateRoot: envStateRoot, baseStateRoot }, {
+    env,
+    cleanLogs,
+    inspectWebViewUserDataProcesses: async () => [{ ProcessId: 9002, Name: 'DeepSeek-Herness.exe', CommandLine: null }],
+  })
+  assert.equal(unreadableResult.complete, false)
+  assert.equal(unreadableResult.deferred, 1)
+  await access(path.join(thisUserDataDir, 'EBWebView', 'dummy.bin'))
+
+  // When zero processes reference this directory, clean ONLY <thisInstanceId>/<thisLocationKey>.
+  const cleaned = await cleanRetainedStorage({ root: portableRoot, stateRoot: envStateRoot, baseStateRoot }, {
+    env,
+    cleanLogs,
+    inspectWebViewUserDataProcesses: async () => [{
+      ProcessId: 9003,
+      Name: 'msedgewebview2.exe',
+      CommandLine: `"msedgewebview2.exe" --user-data-dir="${path.join(baseStateRoot, 'data', 'cache', 'webview2', thisInstanceId, thisLocationKey)}"`,
+    }],
+  })
+  assert.equal(cleaned.complete, true)
+  assert.equal(cleaned.webviews, 1)
+  await assert.rejects(access(thisUserDataDir), { code: 'ENOENT' })
+  // Sibling locationKey under same instanceId and daily DSH decoy must remain untouched.
+  assert.equal(await readFile(path.join(otherLocSameInstanceDir, 'EBWebView', 'keep-loc.bin'), 'utf8'), 'other-location')
+  assert.equal(await readFile(path.join(decoyDailyDir, 'EBWebView', 'daily-keep.bin'), 'utf8'), 'daily-dsh')
+
+  // If <thisInstanceId> becomes empty after removing its only locationKey, parent <thisInstanceId> is removed,
+  // while <otherInstanceId> still prevents removing webview2/ or DSH-Portable/.
+  await mkdir(path.join(thisUserDataDir, 'EBWebView'), { recursive: true })
+  await writeFile(path.join(thisUserDataDir, 'EBWebView', 'dummy2.bin'), 'retired-2')
+  await rm(otherLocSameInstanceDir, { recursive: true, force: true })
+  const emptyParentResult = await cleanRetainedStorage({ root: portableRoot, stateRoot: envStateRoot, baseStateRoot }, {
+    env,
+    cleanLogs,
+    inspectWebViewUserDataProcesses: async () => [],
+  })
+  assert.equal(emptyParentResult.complete, true)
+  assert.equal(emptyParentResult.webviews, 1)
+  await assert.rejects(access(path.join(localAppData, 'DSH-Portable', 'webview2', thisInstanceId)), { code: 'ENOENT' })
+  assert.equal(await readFile(path.join(decoyDailyDir, 'EBWebView', 'daily-keep.bin'), 'utf8'), 'daily-dsh')
 })

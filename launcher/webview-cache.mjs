@@ -3,7 +3,7 @@ import { lstat, readFile, realpath, rename } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { writeDataFileAtomic } from './data-paths.mjs'
-import { acquireRuntimeLease, ensureRuntimeCapsule, cleanUnusedRuntimeCaches } from './runtime-capsule.mjs'
+import { acquireRuntimeLease, ensureRuntimeCapsule, cleanUnusedRuntimeCaches, portableFolderCacheEnabled } from './runtime-capsule.mjs'
 
 const marker = '.webview-managed-v1.json'
 const execFileAsync = promisify(execFile)
@@ -16,18 +16,34 @@ async function inspectWebViewProcesses() {
   const value = JSON.parse(stdout.trim() || '[]')
   return Array.isArray(value) ? value : [value]
 }
-export function webViewCacheEnvironment(env = process.env) {
-  if (!env.LOCALAPPDATA && !env.DSH_PORTABLE_WEBVIEW_CACHE) throw new Error('WebView cache location is unavailable.')
-  // Legacy clients never acquire leases: they must never share this GC domain.
-  const base = env.DSH_PORTABLE_WEBVIEW_CACHE || path.join(env.LOCALAPPDATA, 'DSH-Portable', 'webview2-cache')
+export function webViewCacheEnvironment(env = process.env, portableRoot = null, baseStateRoot = null) {
+  const configuredCache = String(env.DSH_PORTABLE_WEBVIEW_CACHE ?? '').trim()
+  const configuredDataRoot = String(env.DSH_PORTABLE_DATA_ROOT ?? '').trim()
+  let base = ''
+  if (configuredCache) {
+    base = path.resolve(configuredCache)
+  } else if (configuredDataRoot) {
+    if (!path.isAbsolute(configuredDataRoot)) {
+      throw new Error('DSH_PORTABLE_DATA_ROOT must be an absolute path.')
+    }
+    base = path.join(path.resolve(configuredDataRoot), 'webview2-cache')
+  } else if ((portableRoot || baseStateRoot) && portableFolderCacheEnabled(portableRoot, baseStateRoot, env)) {
+    const effectiveBase = path.resolve(baseStateRoot || env.DSH_PORTABLE_BASE_STATE_ROOT || portableRoot)
+    base = path.join(effectiveBase, 'data', 'cache', 'webview2-cache')
+  } else if (env.LOCALAPPDATA) {
+    // Legacy clients never acquire leases: they must never share this GC domain.
+    base = path.join(env.LOCALAPPDATA, 'DSH-Portable', 'webview2-cache')
+  } else {
+    throw new Error('WebView cache location is unavailable.')
+  }
   return { ...env, DSH_PORTABLE_RUNTIME_CACHE: path.resolve(base, 'managed-v1') }
 }
 
-export async function prepareManagedWebView(root, ownerPid, { env = process.env, leaseOnly = false, onProgress } = {}) {
+export async function prepareManagedWebView(root, ownerPid, { env = process.env, baseStateRoot = null, leaseOnly = false, onProgress } = {}) {
   const source = path.join(root, 'runtime/webview2')
   const manifest = JSON.parse(await readFile(path.join(source, 'runtime-capsule.json'), 'utf8'))
   if (!/^[a-f0-9]{64}$/.test(manifest.sha256)) throw new Error('Invalid WebView capsule identity.')
-  const cacheEnv = webViewCacheEnvironment(env)
+  const cacheEnv = webViewCacheEnvironment(env, root, baseStateRoot)
   const target = path.join(cacheEnv.DSH_PORTABLE_RUNTIME_CACHE, manifest.sha256)
   // Protect before extraction, including the gap before native EnsureCoreWebView.
   // PID reuse can only retain too long; unknown liveness also remains protected.
@@ -40,7 +56,7 @@ export async function prepareManagedWebView(root, ownerPid, { env = process.env,
     }
     const reservation = target + marker
     await writeDataFileAtomic(reservation, Buffer.from(JSON.stringify({ schemaVersion: 1, sha256: manifest.sha256 })))
-    const prepared = await ensureRuntimeCapsule(source, { env: cacheEnv, onProgress })
+    const prepared = await ensureRuntimeCapsule(source, { env: cacheEnv, baseStateRoot, onProgress })
     // The external reservation survives a crash between extraction and marker
     // commit. Move it inside atomically; a concurrent preparer may do this first.
     try { await rename(reservation, path.join(target, marker)) }
@@ -55,12 +71,12 @@ export async function prepareManagedWebView(root, ownerPid, { env = process.env,
   // Collection reaps it only after the real native/browser PID no longer exists.
 }
 
-export async function cleanWebViewCaches(root, { env = process.env, inspectProcesses = inspectWebViewProcesses, ...options } = {}) {
+export async function cleanWebViewCaches(root, { env = process.env, baseStateRoot = null, inspectProcesses = inspectWebViewProcesses, ...options } = {}) {
   const source = path.join(root, 'runtime/webview2')
   try { await lstat(path.join(source, 'runtime-capsule.json')) }
   catch (error) { if (error.code === 'ENOENT') return { removed: [], retained: [] }; throw error }
   return cleanUnusedRuntimeCaches(source, {
-    ...options, env: webViewCacheEnvironment(env),
+    ...options, env: webViewCacheEnvironment(env, root, baseStateRoot), baseStateRoot,
     acceptTarget: async (target, identity) => {
       if (identity.incomplete) return true // own extractor PID and grace checks already passed
       try {

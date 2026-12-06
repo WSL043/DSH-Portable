@@ -2,6 +2,11 @@
 
 > 下一次 Native 交付以[固定验收标准 G1–G8](native-release-exit-criteria.md)为完成条件。本表 A01–A34 是完整长期台账，不再作为一个永远扩大的单次发布清单；原请求和未完成项仍保留。
 
+## 当前 0.x 收敛与 1.x 架构演进（2026-12-06）
+
+- **`0.x` 增量收敛线（保持 Contract 4）**：围绕 `#285`（`launcher-settings.json` 覆盖、WebView2 `C:\` 缓存泄漏、旧核心胶囊 `desktop-bridge` UI 漂移、`awesome-index.json` 11.49 MB 超时诊断）、`#284`（`customUpdateMirror` 优先路由与多端传递、离线内核保留）及 `#274`（`official-dsh-import` 子阶段观测与启动缓存优化）推进内部重构，保持 `config/shell-contract.json`（Contract 4）与现有 `0.x` 核心胶囊兼容。
+- **`1.x` 目标架构与演进规划**：见 [**`1.x` 架构设计与演进规划 (`architecture-1x.md`)**](architecture-1x.md)，承接并系统化[纯便携架构](pure-portable-architecture.md)、[Portable 长期架构](portable-long-term-architecture.md)及[1.0.0 交付计划](release-1.0.0-plan.md)。核心硬不变量为 **`1.x` 保持官方桌面包原字节边界**（零 `scripts/patch-*.mjs`、零 `app/vendor/*`、零 `desktop-bridge` 注入，仅允许外部启动参数/环境变量与 `resources/app-update.yml` 重定向），并将原型 `experiments/official-payload/` 收敛为 `PayloadStore`、`Supervisor`、`Settings & Mirror Engine`（`schemaVersion: 2`）、`Environment & Storage Manager` 与 `Upstream Qualification & Release Gate` 五大边界，覆盖跨平台补齐与 `0.x -> 1.x` 无损数据迁移路线。
+
 ## 2026-11-06 启动记录竞争修复（未发布）
 
 [main 验收记录](https://github.com/WSL043/DSH-Portable/actions/runs/42200512457)中的工作台约 9.3 秒已可用，但缺少运行包就绪事件，不能判为准备超时。实机共享锁试验复现了 Node 先写 latest 日志失败便跳过历史记录的问题。

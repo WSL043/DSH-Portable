@@ -30,11 +30,13 @@ function safeRelativePath(value) {
   return normalized
 }
 
-export function portableFolderCacheEnabled(portableRoot) {
-  if (!portableRoot) return false
+export function portableFolderCacheEnabled(portableRoot, baseStateRoot = null, env = process.env) {
+  if (!portableRoot && !baseStateRoot) return false
   try {
-    if (existsSync(path.join(portableRoot, 'portable-cache.flag'))) return true
-    const settingsPath = path.join(portableRoot, 'data', 'launcher-settings.json')
+    if (portableRoot && existsSync(path.join(portableRoot, 'portable-cache.flag'))) return true
+    const effectiveBase = baseStateRoot || env?.DSH_PORTABLE_BASE_STATE_ROOT || portableRoot
+    if (!effectiveBase) return false
+    const settingsPath = path.join(path.resolve(effectiveBase), 'data', 'launcher-settings.json')
     if (!existsSync(settingsPath)) return false
     const parsed = JSON.parse(readFileSync(settingsPath, 'utf8'))
     return parsed?.keepCacheInPortableFolder === true
@@ -50,7 +52,7 @@ export function defaultSystemRuntimeCacheParent(env = process.env) {
   return path.join(local, 'DSH-Portable', 'runtime-cache')
 }
 
-export function runtimeCacheParent(env = process.env, portableRoot = null) {
+export function runtimeCacheParent(env = process.env, portableRoot = null, baseStateRoot = null) {
   if (env.DSH_PORTABLE_RUNTIME_CACHE) return path.resolve(env.DSH_PORTABLE_RUNTIME_CACHE)
   // One root for every portable cache keeps a portable folder self-contained; the specific
   // DSH_PORTABLE_RUNTIME_CACHE override still wins.
@@ -61,8 +63,9 @@ export function runtimeCacheParent(env = process.env, portableRoot = null) {
     }
     return path.join(path.resolve(configuredDataRoot), 'runtime-cache')
   }
-  if (portableRoot && portableFolderCacheEnabled(portableRoot)) {
-    return path.join(path.resolve(portableRoot), 'data', 'cache', 'runtime-cache')
+  if ((portableRoot || baseStateRoot) && portableFolderCacheEnabled(portableRoot, baseStateRoot, env)) {
+    const effectiveBase = path.resolve(baseStateRoot || env.DSH_PORTABLE_BASE_STATE_ROOT || portableRoot)
+    return path.join(effectiveBase, 'data', 'cache', 'runtime-cache')
   }
   return defaultSystemRuntimeCacheParent(env)
 }
@@ -75,13 +78,13 @@ function runtimeLeasePrefix(hash) {
   return `${hash}.lease.`
 }
 
-export function capsulePaths(root, env = process.env) {
+export function capsulePaths(root, env = process.env, baseStateRoot = null) {
   const portableRoot = path.resolve(root)
   const manifestFile = path.join(portableRoot, 'runtime-capsule.json')
   if (!existsSync(manifestFile)) {
     return { mode: 'expanded', portableRoot, runtimeRoot: portableRoot, manifestFile }
   }
-  return { mode: 'capsule', portableRoot, manifestFile, cacheParent: runtimeCacheParent(env, portableRoot) }
+  return { mode: 'capsule', portableRoot, manifestFile, cacheParent: runtimeCacheParent(env, portableRoot, baseStateRoot) }
 }
 
 /**
@@ -470,7 +473,7 @@ export async function commitRuntimeDirectory(temporary, target, options = {}) {
 }
 
 export async function runtimeCacheStatus(root, options = {}) {
-  const paths = capsulePaths(root, options.env)
+  const paths = capsulePaths(root, options.env, options.baseStateRoot)
   if (paths.mode === 'expanded') return { mode: 'expanded', caches: [], bytes: 0, files: 0, complete: true, errors: [] }
   const manifest = await readManifest(paths.manifestFile)
   let names = []
@@ -519,7 +522,7 @@ export async function cleanUnusedRuntimeCaches(root, options = {}) {
       : Date.now() >= deadline || inspected > (options.maxEntries ?? Infinity) ? 'budget-exhausted' : null
     if (reason) throw Object.assign(new Error('Runtime maintenance paused.'), { maintenanceReason: reason })
   }
-  const paths = capsulePaths(root, options.env)
+  const paths = capsulePaths(root, options.env, options.baseStateRoot)
   if (paths.mode !== 'capsule') return { mode: 'expanded', caches: [], removed: [], retained: [] }
   const manifest = await readManifest(paths.manifestFile)
   let names = []
@@ -602,7 +605,7 @@ export async function cleanUnusedRuntimeCaches(root, options = {}) {
 export async function ensureRuntimeCapsule(root, options = {}) {
   const progress = (phase, fields = {}) => { try { options.onProgress?.(phase, fields) } catch { /* diagnostics cannot break preparation */ } }
   progress('cache-inspect')
-  const paths = capsulePaths(root, options.env)
+  const paths = capsulePaths(root, options.env, options.baseStateRoot)
   if (paths.mode === 'expanded') return { mode: 'expanded', runtimeRoot: paths.runtimeRoot, reused: true }
 
   const manifest = await readManifest(paths.manifestFile)
@@ -669,12 +672,13 @@ export async function ensureRuntimeCapsule(root, options = {}) {
 }
 
 
-export async function resolveControlRuntimeRoot(root, state, env = process.env) {
+export async function resolveControlRuntimeRoot(root, state, env = process.env, baseStateRoot = null) {
   if (!Number.isSafeInteger(state?.pid) || state.pid <= 0) throw new Error('Cannot identify a runtime without a valid process ID.')
   if (typeof state?.runtimeRoot === 'string' && path.isAbsolute(state.runtimeRoot)) return path.resolve(state.runtimeRoot)
   // Older process records did not retain the runtime path. Their existing lease
   // identifies it without opening a new lease or touching the capsule contents.
-  const configuredParent = runtimeCacheParent(env)
+  const effectiveBaseStateRoot = baseStateRoot || env?.DSH_PORTABLE_BASE_STATE_ROOT || root
+  const configuredParent = runtimeCacheParent(env, root, effectiveBaseStateRoot)
   let parent
   let names = []
   try {
@@ -699,7 +703,7 @@ export async function resolveControlRuntimeRoot(root, state, env = process.env) 
   }
   if (roots.size === 1) return [...roots][0]
   if (roots.size > 1) throw new Error('Cannot identify the running runtime unambiguously; process state was preserved.')
-  const location = capsulePaths(root, env)
+  const location = capsulePaths(root, env, effectiveBaseStateRoot)
   if (location.mode === 'capsule') {
     const manifest = await readManifest(location.manifestFile)
     return path.join(location.cacheParent, manifest.sha256)

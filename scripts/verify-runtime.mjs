@@ -127,7 +127,14 @@ assert.equal(existsSync(path.join(desktopBridgeRoot, 'cordis.patch.yml')), true,
 assert.equal(marketManifest.name, '@wsl043/dsh-portable-plugin-market')
 // A direct Node import is insufficient on cores using the official profile
 // resolver. Check its real generated dependency map before shipping a capsule.
-const appBoot = await import(pathToFileURL(requireFromApp.resolve('@deepseek-ai/dsh-app-boot')).href)
+let appBootPath
+try {
+  appBootPath = requireFromApp.resolve('@deepseek-ai/dsh-app-boot')
+} catch (error) {
+  if (error?.code !== 'MODULE_NOT_FOUND') throw error
+  appBootPath = createRequire(dshManifestPath).resolve('@deepseek-ai/dsh-app-boot')
+}
+const appBoot = await import(pathToFileURL(appBootPath).href)
 if (typeof appBoot.createProfileResolutionGeneration === 'function') {
   const generation = await appBoot.createProfileResolutionGeneration({
     installAnchor: dshManifestPath,

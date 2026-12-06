@@ -39,17 +39,22 @@ async function readJson(request) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
 }
 
-function normalizeCustomUpdateMirror(value) {
+function isLoopbackHost(hostname) {
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(String(hostname || '').toLowerCase())
+}
+
+export function normalizeCustomUpdateMirror(value) {
   const trimmed = String(value ?? '').trim()
   if (!trimmed) return ''
+  if (/\s/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace.')
   let parsed
   try { parsed = new URL(trimmed) } catch {
     throw new Error('Custom update mirror must be a valid HTTPS URL.')
   }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new Error('Custom update mirror must be an HTTPS URL without credentials or query parameters.')
+  const protocolAllowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname))
+  if (!protocolAllowed || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.')
   }
-  if (/\s/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace.')
   return parsed.href.endsWith('/') ? parsed.href : `${parsed.href}/`
 }
 
@@ -91,13 +96,28 @@ function writeSettings(filename, settings) {
   finally { try { unlinkSync(temporary) } catch {} }
 }
 
-async function defaultRunCli(root, baseStateRoot, environmentId, args) {
-  const forwarded = environmentId === 'default' ? args : [...args, '--environment', environmentId]
+export function buildPortableCliEnv(baseStateRoot, sourceEnv = process.env, { initialMirror = '', mirrorUpdatedInSession = false } = {}) {
   const settings = readSettings(path.join(baseStateRoot, 'data', 'launcher-settings.json'))
-  const childEnv = { ...process.env, DSH_PORTABLE_STATE_ROOT: baseStateRoot }
-  if (settings.customUpdateMirror && !childEnv.DSH_PORTABLE_UPDATE_MIRRORS) {
-    childEnv.DSH_PORTABLE_UPDATE_MIRRORS = settings.customUpdateMirror
+  const childEnv = {
+    ...sourceEnv,
+    DSH_PORTABLE_STATE_ROOT: baseStateRoot,
+    DSH_PORTABLE_BASE_STATE_ROOT: baseStateRoot,
   }
+  const existingMirrorEnv = String(childEnv.DSH_PORTABLE_UPDATE_MIRRORS ?? '').trim()
+  const mirrorsDisabledByEnv = /^(off|none|0|false)$/i.test(existingMirrorEnv)
+  if (!mirrorsDisabledByEnv) {
+    const mirrorCameFromInitialSettings = Boolean(initialMirror) && existingMirrorEnv === initialMirror
+    if (mirrorUpdatedInSession || mirrorCameFromInitialSettings || !existingMirrorEnv) {
+      if (settings.customUpdateMirror) childEnv.DSH_PORTABLE_UPDATE_MIRRORS = settings.customUpdateMirror
+      else delete childEnv.DSH_PORTABLE_UPDATE_MIRRORS
+    }
+  }
+  return childEnv
+}
+
+async function defaultRunCli(root, baseStateRoot, environmentId, args, envState = {}) {
+  const forwarded = environmentId === 'default' ? args : [...args, '--environment', environmentId]
+  const childEnv = buildPortableCliEnv(baseStateRoot, process.env, envState)
   const { stdout = '' } = await execFileAsync(process.execPath, [path.join(root, 'launcher', 'runtime-entry.mjs'), 'portable-cli.mjs', ...forwarded], {
     cwd: root,
     env: childEnv,
@@ -206,11 +226,16 @@ export function mountPortableRoutes(webServer, options = {}) {
     || (currentEnvironment === 'default' ? stateRoot : path.dirname(path.dirname(stateRoot))))
   const environmentRegistryFile = path.join(baseStateRoot, 'data', 'environment-registry.json')
   const settingsFile = path.join(baseStateRoot, 'data', 'launcher-settings.json')
+  const initialMirror = readSettings(settingsFile).customUpdateMirror
+  let mirrorUpdatedInSession = false
   const componentsFile = path.join(root, 'licenses', 'COMPONENTS.json')
   const repairRequest = path.join(stateRoot, 'data', 'runtime', 'repair-requested.json')
   const repairResult = path.join(stateRoot, 'data', 'runtime', 'repair-result.json')
   const updateResult = path.join(stateRoot, 'data', 'runtime', 'last-update-result.json')
-  const runCli = options.runCli || ((args) => defaultRunCli(root, baseStateRoot, currentEnvironment, args))
+  const runCli = options.runCli || ((args) => defaultRunCli(root, baseStateRoot, currentEnvironment, args, {
+    initialMirror,
+    mirrorUpdatedInSession,
+  }))
   // The catalog is read by the CLI process, which follows the system proxy; this host process must not, because
   // its own traffic (model requests) keeps the user's routing.
   // Share only reads that are already running in this environment. There is no result TTL:
@@ -267,7 +292,10 @@ export function mountPortableRoutes(webServer, options = {}) {
       if (typeof body.taskNotificationsEnabled === 'boolean') current.taskNotificationsEnabled = body.taskNotificationsEnabled
       if (body.closeBehavior === 'tray' || body.closeBehavior === 'exit') current.closeBehavior = body.closeBehavior
       if (typeof body.keepCacheInPortableFolder === 'boolean') current.keepCacheInPortableFolder = body.keepCacheInPortableFolder
-      if (Object.hasOwn(body, 'customUpdateMirror')) current.customUpdateMirror = normalizeCustomUpdateMirror(body.customUpdateMirror)
+      if (Object.hasOwn(body, 'customUpdateMirror')) {
+        current.customUpdateMirror = normalizeCustomUpdateMirror(body.customUpdateMirror)
+        mirrorUpdatedInSession = true
+      }
       writeSettings(settingsFile, current)
       sendJson(response, 200, { settings: current })
     } catch (error) { sendJson(response, 400, { error: String(error?.message || error) }) }
@@ -341,7 +369,7 @@ export function mountPortableRoutes(webServer, options = {}) {
     if (!sameOrigin(request)) return sendJson(response, 403, { error: 'untrusted origin' })
     try {
       if (!storageCleanup) storageCleanup = import(pathToFileURL(path.join(root, 'launcher', 'storage-maintenance.mjs')).href)
-        .then(module => module.cleanRetainedStorage({ root, stateRoot, runtimeRoot: process.env.DSH_PORTABLE_RUNTIME_ROOT || root }))
+        .then(module => module.cleanRetainedStorage({ root, stateRoot, baseStateRoot, runtimeRoot: process.env.DSH_PORTABLE_RUNTIME_ROOT || root }))
         .finally(() => { storageCleanup = null })
       sendJson(response, 200, await storageCleanup)
     } catch { sendJson(response, 500, { error: 'Storage maintenance is unavailable.' }) }
@@ -445,6 +473,109 @@ export async function registerPortableWorkspace(registry, sessions, stateRoot = 
   return true
 }
 
+const DEFAULT_MARKET_FETCH_TIMEOUT_MS = 15000
+const RECOMMENDED_MARKET_FETCH_TIMEOUT_MS = 60000
+
+function attachDiagnosticMessage(error, enrichedMessage) {
+  if (typeof error.message === 'string' && error.message === enrichedMessage) return error
+  try {
+    const own = Object.getOwnPropertyDescriptor(error, 'message')
+    if (Object.isExtensible(error) && (!own || own.configurable)) {
+      Object.defineProperty(error, 'message', {
+        value: enrichedMessage,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      })
+      if (error.message === enrichedMessage) return error
+    }
+  } catch {}
+  const fallback = new Error(enrichedMessage, { cause: error })
+  if (typeof error.name === 'string' && error.name) fallback.name = error.name
+  if (typeof error.code === 'string' && error.code) fallback.code = error.code
+  if (error.details && typeof error.details === 'object') {
+    try { fallback.details = { ...error.details } } catch {}
+  }
+  return fallback
+}
+
+function enrichMarketFetchError(error, timeoutMs, elapsedMs, maxBytes) {
+  if (!error || typeof error !== 'object') return error
+  const rawReason = String(error?.details?.reason || error?.message || error)
+  if (/Plugin market disposed/i.test(rawReason)) return error
+  const isTimeout = error?.cause?.name === 'TimeoutError'
+    || error?.name === 'TimeoutError'
+    || /\b(?:TimeoutError|AbortError|timed?\s*out|aborted due to timeout)\b/i.test(rawReason)
+  const isNetwork = /\b(?:fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|UND_ERR_)/i.test(rawReason)
+  const isTooLarge = /\bexceeds\s+\d+\s+bytes\b/i.test(rawReason)
+  let diagnostic = ''
+  if (isTimeout) {
+    diagnostic = `Timed out after ${elapsedMs}ms (limit ${timeoutMs}ms). Large indexes such as awesome-index.json (~11.5 MB) may stall over slow or throttled CDNs; verify network/proxy connectivity or try a faster index URL.`
+  } else if (isTooLarge) {
+    diagnostic = `Index exceeds maximum allowed size (${maxBytes} bytes).`
+  } else if (isNetwork) {
+    diagnostic = `Network error after ${elapsedMs}ms while downloading index; verify network/proxy connectivity or try an alternative index URL.`
+  }
+  if (!diagnostic) return error
+  if (error.details && typeof error.details === 'object' && typeof error.details.reason === 'string'
+    && !error.details.reason.includes(diagnostic)) {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(error.details, 'reason')
+      if (!desc || desc.writable || desc.configurable) {
+        error.details.reason = `${error.details.reason} — ${diagnostic}`
+      }
+    } catch {}
+  }
+  const baseMessage = typeof error.message === 'string' ? error.message : String(error)
+  if (!baseMessage.includes(diagnostic)) {
+    return attachDiagnosticMessage(error, `${baseMessage} (${diagnostic})`)
+  }
+  return error
+}
+
+export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = null, options = {}) {
+  if (typeof pluginMarket?.fetchIndex !== 'function') return undefined
+  const defaultTimeout = options.defaultTimeoutMs ?? DEFAULT_MARKET_FETCH_TIMEOUT_MS
+  const targetTimeout = options.recommendedTimeoutMs ?? RECOMMENDED_MARKET_FETCH_TIMEOUT_MS
+  const config = pluginMarket.config
+  let raisedTimeout = false
+  if (config && typeof config === 'object' && config.fetchTimeoutMs === defaultTimeout && targetTimeout > defaultTimeout) {
+    const descriptor = Object.getOwnPropertyDescriptor(config, 'fetchTimeoutMs')
+    if (!descriptor || descriptor.writable || descriptor.set) {
+      try {
+        config.fetchTimeoutMs = targetTimeout
+        raisedTimeout = config.fetchTimeoutMs === targetTimeout
+      } catch {}
+    }
+  }
+  const originalFetchIndex = pluginMarket.fetchIndex
+  let disposed = false
+  async function wrappedFetchIndex(url, ...rest) {
+    const startedAt = Date.now()
+    const timeoutMs = Number(this?.config?.fetchTimeoutMs) || targetTimeout
+    const maxBytes = Number(this?.config?.maxBytes) || 128 * 1024 * 1024
+    try {
+      return await Reflect.apply(originalFetchIndex, this, [url, ...rest])
+    } catch (error) {
+      if (!disposed) {
+        const elapsedMs = Math.max(0, Date.now() - startedAt)
+        const enriched = enrichMarketFetchError(error, timeoutMs, elapsedMs, maxBytes)
+        logger?.warn?.(`plugin-market fetch failed for ${url} after ${elapsedMs}ms (timeout=${timeoutMs}ms): ${enriched?.message || enriched}`)
+        throw enriched
+      }
+      throw error
+    }
+  }
+  pluginMarket.fetchIndex = wrappedFetchIndex
+  return () => {
+    disposed = true
+    if (pluginMarket.fetchIndex === wrappedFetchIndex) pluginMarket.fetchIndex = originalFetchIndex
+    if (raisedTimeout && config?.fetchTimeoutMs === targetTimeout) {
+      try { config.fetchTimeoutMs = defaultTimeout } catch {}
+    }
+  }
+}
+
 export function apply(ctx) {
   ctx.effect(() => mountPortableRoutes(ctx.webServer), 'dsh-portable: settings and maintenance routes')
   ctx.inject?.(['workspaceRegistry', 'sessions'], child => {
@@ -454,5 +585,9 @@ export function apply(ctx) {
   ctx.inject?.(['pluginManager'], child => {
     child.effect(() => installOfficialPnpmRecovery(child.pluginManager),
       'dsh-portable: official package manager release-age recovery')
+  })
+  ctx.inject?.(['pluginMarket'], child => {
+    child.effect(() => installOfficialPluginMarketDiagnostics(child.pluginMarket, child.logger?.('dsh-portable')),
+      'dsh-portable: official plugin market timeout and diagnostics')
   })
 }

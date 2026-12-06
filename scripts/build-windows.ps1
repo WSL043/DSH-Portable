@@ -391,6 +391,7 @@ try {
         (Join-Path $ProjectRoot 'launcher\windows\LauncherWindow.WebView.cs'),
         (Join-Path $ProjectRoot 'launcher\windows\LauncherWindow.UpdateUi.cs'),
         (Join-Path $ProjectRoot 'launcher\windows\LauncherWindow.HostFailure.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\PortableSettingsStore.cs'),
         (Join-Path $ProjectRoot 'launcher\windows\TrayBridge.cs'),
         (Join-Path $ProjectRoot 'launcher\windows\NativeTaskNotification.cs'),
         (Join-Path $ProjectRoot 'launcher\windows\TaskbarBadge.cs'),
@@ -439,7 +440,11 @@ try {
         '/reference:System.Windows.Forms.dll', '/reference:System.Net.Http.dll',
         '/reference:System.Runtime.Serialization.dll', '/reference:System.IO.Compression.dll',
         "/out:$FullUpdater",
-        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.cs')
+        (Join-Path $ProjectRoot 'launcher\windows\PortableSettingsStore.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.Mirrors.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.Offline.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.WebView.cs')
     )
     & $Csc $FullUpdaterCompilerArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $FullUpdater)) { throw 'Windows full updater compilation failed.' }
@@ -631,7 +636,11 @@ try {
         '/reference:System.Windows.Forms.dll', '/reference:System.Net.Http.dll',
         '/reference:System.Runtime.Serialization.dll', '/reference:System.IO.Compression.dll',
         "/out:$BootstrapCandidate",
-        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.cs')
+        (Join-Path $ProjectRoot 'launcher\windows\PortableSettingsStore.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.Mirrors.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.Offline.cs'),
+        (Join-Path $ProjectRoot 'launcher\windows\DSH-Bootstrap.WebView.cs')
     )
     & $Csc $BootstrapCompilerArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $BootstrapCandidate)) { throw 'Windows bootstrap compilation failed.' }

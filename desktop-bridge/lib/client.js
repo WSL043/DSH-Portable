@@ -1425,12 +1425,13 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function PortableSelector({ value, items, onSelect, label, primitives, disabled = false }) {
+    function PortableSelector({ value, items, onSelect, label, primitives, disabled = false, 'data-dsh-portable-field': portableField }) {
       const h = React.createElement
       const [open, setOpen] = React.useState(false)
       const selected = items.find(item => item.id === value)
       const anchor = h('button', {
         type: 'button', className: 'dshPortableSelector', 'aria-label': label, disabled,
+        ...(portableField ? { 'data-dsh-portable-field': portableField } : {}),
         'aria-haspopup': 'menu', 'aria-expanded': open,
         onClick: () => setOpen(current => !current),
       }, selected?.label || value, h(primitives.IconChevronDownOutline14, { className: 'dshPortableSelectorChevron' }))
@@ -1968,6 +1969,7 @@ window.__ModuleLoader__.load({
         h('div', { style: styles.text }, h('div', { style: styles.label }, title), h('div', { style: styles.hint }, hint)),
         h(PortableSelector, {
           primitives, value: settings[key] ? 'on' : 'off', label: title,
+          'data-dsh-portable-field': key,
           items: [{ id: 'off', label: t('off') }, { id: 'on', label: t('on') }],
           onSelect: value => update({ [key]: value === 'on' }),
         }))
@@ -2050,6 +2052,7 @@ window.__ModuleLoader__.load({
               value: mirrorDraft,
               placeholder: t('customUpdateMirrorPlaceholder'),
               'aria-label': t('customUpdateMirror'),
+              'data-dsh-portable-field': 'customUpdateMirror',
               disabled: Boolean(busy) || settingsSaving,
               onChange: event => setMirrorDraft(event.target.value),
               style: { minWidth: 220, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border, #d0d7de)', background: 'transparent', color: 'inherit', fontSize: 12 },
