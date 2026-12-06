@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
@@ -499,6 +500,84 @@ function attachDiagnosticMessage(error, enrichedMessage) {
   return fallback
 }
 
+const MARKET_INDEX_FRESH_TTL_MS = 30 * 60 * 1000
+const MARKET_INDEX_STALE_TTL_MS = 24 * 60 * 60 * 1000
+const AWESOME_INDEX_PRIMARY_URL = 'https://cdn.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json'
+const AWESOME_INDEX_FALLBACK_URLS = Object.freeze([
+  'https://fastly.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json',
+  'https://raw.githubusercontent.com/WSL043/DSH-Portable-Updates/market-index/awesome-index.json',
+])
+
+function isRetryableMarketFetchError(error) {
+  if (!error || typeof error !== 'object') return false
+  const rawReason = String(error?.details?.reason || error?.message || error)
+  if (/Plugin market disposed/i.test(rawReason)) return false
+  if (/\bredirect\b/i.test(rawReason) || /\bexceeds\s+\d+\s+bytes\b/i.test(rawReason)) return false
+  return error?.cause?.name === 'TimeoutError'
+    || error?.name === 'TimeoutError'
+    || /\b(?:TimeoutError|AbortError|timed?\s*out|aborted due to timeout|fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|UND_ERR_|HTTP\s+(?:429|5\d\d))\b/i.test(rawReason)
+}
+
+function resolveMarketIndexCacheDir(options = {}) {
+  if (options.cacheDir === null || options.cacheDir === false) return null
+  if (typeof options.cacheDir === 'string' && options.cacheDir.trim()) {
+    return path.resolve(options.cacheDir)
+  }
+  const baseStateRoot = String(
+    options.baseStateRoot
+    || process.env.DSH_PORTABLE_BASE_STATE_ROOT
+    || process.env.DSH_PORTABLE_STATE_ROOT
+    || '',
+  ).trim()
+  if (!baseStateRoot) return null
+  return path.join(path.resolve(baseStateRoot), 'data', 'cache', 'market-indexes')
+}
+
+function marketIndexCacheFile(cacheDir, url) {
+  const key = createHash('sha256').update(String(url)).digest('hex')
+  return path.join(cacheDir, `${key}.json`)
+}
+
+async function readMarketIndexCache(cacheDir, url, maxBytes) {
+  if (!cacheDir) return null
+  const filename = marketIndexCacheFile(cacheDir, url)
+  try {
+    const info = await stat(filename)
+    if (!info.isFile() || info.size <= 0 || info.size > Math.max(maxBytes, 16 * 1024 * 1024) + 1024 * 1024) return null
+    const parsed = JSON.parse(await readFile(filename, 'utf8'))
+    if (parsed?.schemaVersion !== 1 || parsed?.url !== String(url)
+      || !Number.isFinite(Number(parsed?.cachedAt))
+      || !parsed?.data || typeof parsed.data !== 'object') {
+      return null
+    }
+    return { cachedAt: Number(parsed.cachedAt), data: parsed.data }
+  } catch {
+    return null
+  }
+}
+
+async function writeMarketIndexCache(cacheDir, url, data, now = Date.now()) {
+  if (!cacheDir || !data || typeof data !== 'object') return
+  const filename = marketIndexCacheFile(cacheDir, url)
+  const tempFile = `${filename}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await mkdir(cacheDir, { recursive: true })
+    await writeFile(tempFile, JSON.stringify({ schemaVersion: 1, url: String(url), cachedAt: now, data }), 'utf8')
+    await rename(tempFile, filename)
+  } catch {
+    await rm(tempFile, { force: true }).catch(() => {})
+  }
+}
+
+function fallbackMarketIndexUrls(url, options = {}) {
+  const normalized = String(url ?? '')
+  if (options.fallbackUrls && typeof options.fallbackUrls === 'object' && Array.isArray(options.fallbackUrls[normalized])) {
+    return options.fallbackUrls[normalized]
+  }
+  if (normalized === AWESOME_INDEX_PRIMARY_URL) return AWESOME_INDEX_FALLBACK_URLS
+  return []
+}
+
 function enrichMarketFetchError(error, timeoutMs, elapsedMs, maxBytes) {
   if (!error || typeof error !== 'object') return error
   const rawReason = String(error?.details?.reason || error?.message || error)
@@ -510,7 +589,7 @@ function enrichMarketFetchError(error, timeoutMs, elapsedMs, maxBytes) {
   const isTooLarge = /\bexceeds\s+\d+\s+bytes\b/i.test(rawReason)
   let diagnostic = ''
   if (isTimeout) {
-    diagnostic = `Timed out after ${elapsedMs}ms (limit ${timeoutMs}ms). Large indexes such as awesome-index.json (~11.5 MB) may stall over slow or throttled CDNs; verify network/proxy connectivity or try a faster index URL.`
+    diagnostic = `Timed out after ${elapsedMs}ms (limit ${timeoutMs}ms). Large indexes such as awesome-index.json (~9.8 MB) may stall over slow or throttled CDNs; verify network/proxy connectivity or try a faster index URL.`
   } else if (isTooLarge) {
     diagnostic = `Index exceeds maximum allowed size (${maxBytes} bytes).`
   } else if (isNetwork) {
@@ -537,6 +616,10 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
   if (typeof pluginMarket?.fetchIndex !== 'function') return undefined
   const defaultTimeout = options.defaultTimeoutMs ?? DEFAULT_MARKET_FETCH_TIMEOUT_MS
   const targetTimeout = options.recommendedTimeoutMs ?? RECOMMENDED_MARKET_FETCH_TIMEOUT_MS
+  const freshTtlMs = Math.max(0, Number(options.freshTtlMs ?? MARKET_INDEX_FRESH_TTL_MS))
+  const staleTtlMs = Math.max(freshTtlMs, Number(options.staleTtlMs ?? MARKET_INDEX_STALE_TTL_MS))
+  const nowFn = typeof options.now === 'function' ? options.now : Date.now
+  const cacheDir = resolveMarketIndexCacheDir(options)
   const config = pluginMarket.config
   let raisedTimeout = false
   if (config && typeof config === 'object' && config.fetchTimeoutMs === defaultTimeout && targetTimeout > defaultTimeout) {
@@ -549,16 +632,79 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
     }
   }
   const originalFetchIndex = pluginMarket.fetchIndex
+  const inFlightForeground = new Map()
+  const inFlightBackground = new Map()
   let disposed = false
+
+  async function fetchWithFallback(receiver, url, rest) {
+    try {
+      return await Reflect.apply(originalFetchIndex, receiver, [url, ...rest])
+    } catch (primaryError) {
+      if (disposed || !isRetryableMarketFetchError(primaryError)) throw primaryError
+      const fallbacks = fallbackMarketIndexUrls(url, options)
+      for (const fallbackUrl of fallbacks) {
+        if (disposed) break
+        logger?.warn?.(`plugin-market primary fetch failed for ${url}; trying fallback ${fallbackUrl}`)
+        try {
+          return await Reflect.apply(originalFetchIndex, receiver, [fallbackUrl, ...rest])
+        } catch (fallbackError) {
+          if (!isRetryableMarketFetchError(fallbackError)) throw fallbackError
+        }
+      }
+      throw primaryError
+    }
+  }
+
+  function triggerBackgroundRefresh(receiver, url, rest) {
+    const key = String(url)
+    if (disposed || !cacheDir || inFlightBackground.has(key) || inFlightForeground.has(key)) return
+    const task = fetchWithFallback(receiver, url, rest)
+      .then(fresh => {
+        if (!disposed) return writeMarketIndexCache(cacheDir, url, fresh, nowFn())
+      })
+      .catch(error => {
+        if (!disposed) logger?.warn?.(`plugin-market background refresh skipped for ${url}: ${error?.message || error}`)
+      })
+      .finally(() => { inFlightBackground.delete(key) })
+    inFlightBackground.set(key, task)
+  }
+
   async function wrappedFetchIndex(url, ...rest) {
-    const startedAt = Date.now()
+    const startedAt = nowFn()
     const timeoutMs = Number(this?.config?.fetchTimeoutMs) || targetTimeout
     const maxBytes = Number(this?.config?.maxBytes) || 128 * 1024 * 1024
+    const key = String(url)
+    const forceRefresh = Boolean(rest[0] && typeof rest[0] === 'object'
+      && (rest[0].force === true || rest[0].forceRefresh === true || rest[0].bypassCache === true))
+    const cached = cacheDir ? await readMarketIndexCache(cacheDir, url, maxBytes) : null
+    if (!forceRefresh && cached) {
+      const ageMs = Math.max(0, startedAt - cached.cachedAt)
+      if (ageMs <= freshTtlMs) return cached.data
+      if (ageMs <= staleTtlMs) {
+        triggerBackgroundRefresh(this, url, rest)
+        return cached.data
+      }
+    }
+
+    let pending = inFlightForeground.get(key)
+    if (!pending) {
+      pending = (async () => {
+        const fresh = await fetchWithFallback(this, url, rest)
+        if (cacheDir && !disposed) await writeMarketIndexCache(cacheDir, url, fresh, nowFn())
+        return fresh
+      })().finally(() => { inFlightForeground.delete(key) })
+      inFlightForeground.set(key, pending)
+    }
+
     try {
-      return await Reflect.apply(originalFetchIndex, this, [url, ...rest])
+      return await pending
     } catch (error) {
+      if (!disposed && cached?.data) {
+        logger?.warn?.(`plugin-market fetch failed for ${url}; serving cached index (${error?.message || error})`)
+        return cached.data
+      }
       if (!disposed) {
-        const elapsedMs = Math.max(0, Date.now() - startedAt)
+        const elapsedMs = Math.max(0, nowFn() - startedAt)
         const enriched = enrichMarketFetchError(error, timeoutMs, elapsedMs, maxBytes)
         logger?.warn?.(`plugin-market fetch failed for ${url} after ${elapsedMs}ms (timeout=${timeoutMs}ms): ${enriched?.message || enriched}`)
         throw enriched
@@ -569,6 +715,8 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
   pluginMarket.fetchIndex = wrappedFetchIndex
   return () => {
     disposed = true
+    inFlightForeground.clear()
+    inFlightBackground.clear()
     if (pluginMarket.fetchIndex === wrappedFetchIndex) pluginMarket.fetchIndex = originalFetchIndex
     if (raisedTimeout && config?.fetchTimeoutMs === targetTimeout) {
       try { config.fetchTimeoutMs = defaultTimeout } catch {}

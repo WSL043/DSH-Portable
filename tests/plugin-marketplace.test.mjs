@@ -1399,3 +1399,79 @@ test('market timeout diagnostics handle getter-only DOMException and frozen erro
   )
   assert.equal(disabledEnv.DSH_PORTABLE_UPDATE_MIRRORS, 'off')
 })
+
+test('official plugin market adapter caches indexes on disk with SWR, offline fallback, and multi-source CDN failover', async (t) => {
+  const { installOfficialPluginMarketDiagnostics } = await import('../desktop-bridge/lib/index.js')
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-market-index-cache-'))
+  t.after(() => rm(cacheDir, { recursive: true, force: true }))
+
+  const primaryUrl = 'https://cdn.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json'
+  const fallbackUrl = 'https://fastly.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json'
+  let currentTime = 1_700_000_000_000
+  let fetchCount = 0
+  let mode = 'primary-v1'
+  const requestedUrls = []
+  const warnings = []
+
+  const market = {
+    config: { fetchTimeoutMs: 15000, maxBytes: 128 * 1024 * 1024 },
+    async fetchIndex(url) {
+      requestedUrls.push(url)
+      fetchCount += 1
+      if (mode === 'primary-v1') return { format: 1, version: 'v1', plugins: [{ name: 'a' }] }
+      if (mode === 'primary-v2') return { format: 1, version: 'v2', plugins: [{ name: 'a' }, { name: 'b' }] }
+      if (mode === 'offline') throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      if (mode === 'failover') {
+        if (url === primaryUrl) throw new Error('fetch failed')
+        if (url === fallbackUrl) return { format: 1, version: 'fallback-ok', plugins: [{ name: 'c' }] }
+        throw new Error('unexpected url: ' + url)
+      }
+      throw new Error('unexpected mode')
+    },
+  }
+
+  const dispose = installOfficialPluginMarketDiagnostics(market, { warn: msg => warnings.push(msg) }, {
+    cacheDir,
+    freshTtlMs: 1000,
+    staleTtlMs: 10000,
+    now: () => currentTime,
+  })
+  t.after(dispose)
+
+  // 1. Cold load populates disk cache.
+  const first = await market.fetchIndex(primaryUrl)
+  assert.equal(first.version, 'v1')
+  assert.equal(fetchCount, 1)
+
+  // 2. Fresh hit within freshTtlMs returns immediately without hitting network.
+  currentTime += 500
+  const second = await market.fetchIndex(primaryUrl)
+  assert.equal(second.version, 'v1')
+  assert.equal(fetchCount, 1)
+
+  // 3. Stale-While-Revalidate returns cached v1 immediately and refreshes v2 in the background.
+  currentTime += 2000
+  mode = 'primary-v2'
+  const third = await market.fetchIndex(primaryUrl)
+  assert.equal(third.version, 'v1')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(fetchCount, 2)
+  const fourth = await market.fetchIndex(primaryUrl)
+  assert.equal(fourth.version, 'v2')
+  assert.equal(fetchCount, 2)
+
+  // 4. Expired cache + offline timeout degrades gracefully to last known cached v2.
+  currentTime += 50000
+  mode = 'offline'
+  const offline = await market.fetchIndex(primaryUrl)
+  assert.equal(offline.version, 'v2')
+  assert.ok(warnings.some(line => line.includes('serving cached index')))
+
+  // 5. Cold cache with primary network failure fails over to fastly.jsdelivr.net.
+  await rm(cacheDir, { recursive: true, force: true })
+  requestedUrls.length = 0
+  mode = 'failover'
+  const failover = await market.fetchIndex(primaryUrl)
+  assert.equal(failover.version, 'fallback-ok')
+  assert.deepEqual(requestedUrls.slice(0, 2), [primaryUrl, fallbackUrl])
+})
