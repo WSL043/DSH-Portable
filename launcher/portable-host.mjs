@@ -98,7 +98,16 @@ if (typeof globalThis.fetch === 'function' && !globalThis.fetch.__dshPortableMar
     if (globalThis[MARKET_DIAGNOSTICS_FLAG] === true || method !== 'GET' || !JSDELIVR_INDEX_PATTERN.test(url)) {
       return Reflect.apply(nativeFetch, this, [input, init])
     }
+    // This compatibility cache only handles public, ordinary GETs. Do not
+    // share custom request headers or credentials across fallback origins.
+    if (input instanceof Request || init?.credentials === 'include' || init?.body != null
+      || (init?.headers && [...new Headers(init.headers).keys()].some(name => name !== 'accept'))) {
+      return Reflect.apply(nativeFetch, this, [input, init])
+    }
+    const signal = init?.signal
+    signal?.throwIfAborted()
     const cached = await readCachedIndex(url)
+    signal?.throwIfAborted()
     const now = Date.now()
     if (cached && now - cached.cachedAt <= FRESH_MS) return jsonResponse(cached.text)
 
@@ -106,16 +115,21 @@ if (typeof globalThis.fetch === 'function' && !globalThis.fetch.__dshPortableMar
     let lastError = null
     for (const route of routes) {
       try {
-        const nextInit = { ...(init || {}), signal: AbortSignal.timeout(SHIELD_TIMEOUT_MS) }
+        const timeout = AbortSignal.timeout(SHIELD_TIMEOUT_MS)
+        const nextInit = { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
         const res = await Reflect.apply(nativeFetch, this, [route, nextInit])
+        signal?.throwIfAborted()
         if (res.ok) {
           const text = await res.text()
+          signal?.throwIfAborted()
           await writeCachedIndex(url, text)
+          signal?.throwIfAborted()
           return jsonResponse(text)
         }
         if (res.status !== 429 && res.status < 500) return res
         lastError = new Error(`HTTP ${res.status}`)
       } catch (error) {
+        signal?.throwIfAborted()
         const reason = String(error?.message || error)
         if (/\bredirect\b/i.test(reason)) throw error
         lastError = error

@@ -55,7 +55,7 @@ test('interactive first launch lets the user choose the portable parent folder',
   assert.match(bootstrap, /options\.DestinationExplicit = true;/)
   assert.match(bootstrap, /FolderBrowserDialog/)
   assert.match(bootstrap, /BootstrapText\.L\("选择 DSH-Portable 的保存位置", "Choose where to save DSH-Portable"\)/)
-  assert.match(bootstrap, /Path\.Combine\(dialog\.SelectedPath, "DSH-Portable"\)/)
+  assert.match(bootstrap, /BootstrapInstaller\.ResolveSelectedDestination\(dialog\.SelectedPath\)/)
   assert.match(bootstrap, /if \(!options\.DestinationExplicit && !BootstrapInstaller\.IsCompletePortable\(options\.Destination\) && !BootstrapInstaller\.HasPendingUpdate\(options\.Destination\)\)/)
 })
 
@@ -108,6 +108,42 @@ async function compileBootstrap(output, inputSource = bootstrapSources, extra = 
     ...extra, ...sources,
   ])
 }
+
+test('the bootstrap resolves an installed directory selected in the folder picker without nesting it', { skip: process.platform !== 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-bootstrap-picker-'))
+  try {
+    const sourceFile = path.join(root, 'destination-probe.cs')
+    const executable = path.join(root, 'destination-probe.exe')
+    await writeFile(sourceFile, `
+using System;
+using System.IO;
+namespace DshPortableBootstrap {
+  internal static class DestinationProbe {
+    private static void Main(string[] args) {
+      string parent = args[0];
+      string portable = Path.Combine(parent, "Renamed Portable");
+      Directory.CreateDirectory(Path.Combine(portable, "runtime", "node"));
+      Directory.CreateDirectory(Path.Combine(portable, "app"));
+      File.WriteAllText(Path.Combine(portable, "DeepSeek-Herness.exe"), "");
+      File.WriteAllText(Path.Combine(portable, "runtime", "node", "node.exe"), "");
+      File.WriteAllText(Path.Combine(portable, "app", "package.json"), "{}");
+      if (BootstrapInstaller.ResolveSelectedDestination(portable) != portable)
+        throw new Exception("An existing installation must be used in place.");
+      if (BootstrapInstaller.ResolveSelectedDestination(parent) != Path.Combine(parent, "DSH-Portable"))
+        throw new Exception("A parent still receives the default child folder.");
+      string drive = Path.GetPathRoot(parent);
+      if (BootstrapInstaller.ResolveSelectedDestination(drive) != Path.Combine(drive, "DSH-Portable"))
+        throw new Exception("A drive root may be the parent of a new installation.");
+    }
+  }
+}
+`)
+    await compileBootstrap(executable, [...bootstrapSources, sourceFile], ['/main:DshPortableBootstrap.DestinationProbe'])
+    await execFileAsync(executable, [root], { windowsHide: true, timeout: 10000 })
+  } finally {
+    await removeTestRoot(root)
+  }
+})
 
 test('bootstrap update ring stays legible in both light and dark themes', { skip: process.platform !== 'win32' }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-bootstrap-ring-theme-'))

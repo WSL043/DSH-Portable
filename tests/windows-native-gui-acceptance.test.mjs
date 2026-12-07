@@ -28,7 +28,7 @@ test('D:-drive acceptance path guardrails reject C:\\ and AppData targets', () =
   const paths = buildAcceptancePaths({ stamp: '20261206-120000' })
   assert.equal(paths.sandboxRoot, 'D:\\DSH-DevAcceptance-20261206-120000')
   assert.equal(paths.cacheDir, 'D:\\DSH-DevAcceptance-Cache')
-  assert.equal(paths.tempDir, 'D:\\DSH-DevAcceptance-Temp')
+  assert.equal(paths.tempDir, 'D:\\DSH-DevAcceptance-20261206-120000\\tmp')
   assert.equal(paths.primaryRoot, 'D:\\DSH-DevAcceptance-20261206-120000\\primary-portable')
   assert.equal(paths.legacyRoot, 'D:\\DSH-DevAcceptance-20261206-120000\\legacy-portable')
 })

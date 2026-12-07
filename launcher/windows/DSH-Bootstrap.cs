@@ -1027,6 +1027,16 @@ namespace DshPortableBootstrap
 
         private string UpdateJournalPath { get { return JournalPathFor(options.Destination); } }
 
+        internal static string ResolveSelectedDestination(string selectedPath)
+        {
+            string selected = Path.GetFullPath(selectedPath);
+            // A folder picker may return either an installation or its parent.
+            // Do not create a nested DSH-Portable inside an existing installation.
+            if (!String.IsNullOrEmpty(Path.GetDirectoryName(selected)) && (IsCompletePortable(selected) || HasPendingUpdate(selected)))
+                return selected;
+            return Path.Combine(selected, "DSH-Portable");
+        }
+
         internal static bool HasPendingUpdate(string destination) { return File.Exists(JournalPathFor(destination)); }
 
         private FileStream AcquireUpdateLock()
@@ -1659,7 +1669,7 @@ namespace DshPortableBootstrap
                         dialog.ShowNewFolderButton = true;
                         dialog.SelectedPath = Path.GetDirectoryName(Application.ExecutablePath);
                         if (dialog.ShowDialog() != DialogResult.OK) return 0;
-                        options.Destination = Path.GetFullPath(Path.Combine(dialog.SelectedPath, "DSH-Portable"));
+                        options.Destination = BootstrapInstaller.ResolveSelectedDestination(dialog.SelectedPath);
                         options.DestinationExplicit = true;
                     }
                 }

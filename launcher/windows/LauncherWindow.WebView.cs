@@ -798,7 +798,7 @@ namespace DshPortable
                 + "restartBtn.addEventListener('click',()=>{"
                 + "const bridge=window.__DSH_PORTABLE_NATIVE__||(window.chrome&&window.chrome.webview);"
                 + "if(bridge&&typeof bridge.postMessage==='function'){"
-                + "bridge.postMessage({type:'dsh-portable/restart-host',schemaVersion:1,requestId:'restart-'+Date.now()});"
+                + "bridge.postMessage({type:'dsh-portable/restart-host',schemaVersion:1,requestId:'host-restart-'+Date.now()});"
                 + "}"
                 + "});"
                 + "const toggle=document.createElement('button');"

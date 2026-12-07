@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createReadStream, existsSync } from 'node:fs'
+import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import path from 'node:path'
@@ -55,11 +55,11 @@ export function buildAcceptancePaths({
   stamp = formatStamp(),
   sandboxRoot = `D:\\DSH-DevAcceptance-${stamp}`,
   cacheDir = DEFAULT_CACHE_DIR,
-  tempDir = DEFAULT_TEMP_DIR,
+  tempDir,
 } = {}) {
   const resolvedSandbox = assertDDrivePath(sandboxRoot, 'sandboxRoot')
   const resolvedCache = assertDDrivePath(cacheDir, 'cacheDir')
-  const resolvedTemp = assertDDrivePath(tempDir, 'tempDir')
+  const resolvedTemp = assertDDrivePath(tempDir ?? path.win32.join(resolvedSandbox, 'tmp'), 'tempDir')
   return {
     stamp,
     sandboxRoot: resolvedSandbox,
@@ -661,6 +661,12 @@ async function launchHiddenNativeSession(root, { sandboxRoot = '', tempDir = DEF
   const client = new CdpClient(page.webSocketDebuggerUrl)
   await client.open()
   await client.send('Runtime.enable')
+  await waitForNativeWorkspace(client)
+  const windowChecks = await inspectHiddenWindow(hostPid, effectiveSandbox)
+  return { child, client, debugPort, env, page, windowChecks }
+}
+
+async function waitForNativeWorkspace(client) {
   await waitForValue(
     client,
     `Boolean(window.__DSH_PORTABLE_HOST__ && window.__DSH_PORTABLE_SETTINGS__ && document.body && document.querySelector('#root'))`,
@@ -668,7 +674,6 @@ async function launchHiddenNativeSession(root, { sandboxRoot = '', tempDir = DEF
     'bridge and settings readiness',
     90000,
   )
-  const windowChecks = await inspectHiddenWindow(hostPid, effectiveSandbox)
   // Dismiss keyless onboarding dialog if present so settings interactions are unobstructed.
   await evaluate(client, `(() => {
     const closeNames = { 'Get started': 'Close', '开始使用': '关闭' }
@@ -681,7 +686,6 @@ async function launchHiddenNativeSession(root, { sandboxRoot = '', tempDir = DEF
     }
     return false
   })()`)
-  return { child, client, debugPort, env, page, windowChecks }
 }
 
 async function openSettingsSection(client, sectionId) {
@@ -820,17 +824,15 @@ async function buildWindowsPackage({ outputDir, cacheDir, tempDir }) {
 
 async function extractPortableZip(zipPath, targetDir) {
   const extractParent = path.join(path.dirname(targetDir), `.extract-${path.basename(targetDir)}`)
-  await rm(extractParent, { recursive: true, force: true })
-  await rm(targetDir, { recursive: true, force: true })
-  await mkdir(extractParent, { recursive: true })
+  await mkdir(extractParent)
   await execFileAsync('tar.exe', ['-x', '-f', zipPath, '-C', extractParent], {
     windowsHide: true,
     timeout: 180000,
   })
   const unpacked = path.join(extractParent, 'DSH-Portable')
   assert.ok(existsSync(path.join(unpacked, 'DeepSeek-Herness.exe')), 'extracted zip must contain DSH-Portable/DeepSeek-Herness.exe')
-  await cp(unpacked, targetDir, { recursive: true, force: true })
-  await rm(extractParent, { recursive: true, force: true })
+  await rename(unpacked, targetDir)
+  await rmdir(extractParent)
 }
 
 async function findUserRecycleBinDir() {
@@ -896,34 +898,48 @@ async function sendDirectoriesToRecycleBin(directories) {
   const existing = directories.filter(dir => existsSync(dir)).map(dir => assertDDrivePath(dir, 'recycle target'))
   if (existing.length === 0) return { recycled: [] }
   const script = `
+$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public static class DshWinShellDelete {
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  struct SHFILEOPSTRUCT {
-    public IntPtr hwnd;
-    public uint wFunc;
-    public string pFrom;
-    public string pTo;
-    public ushort fFlags;
-    [MarshalAs(UnmanagedType.Bool)]
-    public bool fAnyOperationsAborted;
-    public IntPtr hNameMappings;
-    public string lpszProgressTitle;
+  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellItem { }
+
+  [ComImport, Guid("947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IFileOperation {
+    void Advise(); void Unadvise();
+    void SetOperationFlags(uint flags);
+    void SetProgressMessage(); void SetProgressDialog(); void SetProperties(); void SetOwnerWindow();
+    void ApplyPropertiesToItem(); void ApplyPropertiesToItems(); void RenameItem(); void RenameItems();
+    void MoveItem(); void MoveItems(); void CopyItem(); void CopyItems();
+    void DeleteItem(IShellItem item, IntPtr sink);
+    void DeleteItems(); void NewItem(); void PerformOperations();
+    void GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)] out bool aborted);
   }
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-  static extern int SHFileOperation(ref SHFILEOPSTRUCT FileOp);
-  public static int SendToRecycleBin(string path) {
-    var op = new SHFILEOPSTRUCT();
-    op.wFunc = 3; // FO_DELETE
-    op.pFrom = path + "\\0\\0";
-    // FOF_SILENT(0x4) | FOF_NOCONFIRMATION(0x10) | FOF_ALLOWUNDO(0x40) | FOF_NOERRORUI(0x400) = 0x0454
-    op.fFlags = 0x0454;
-    int rc = SHFileOperation(ref op);
-    if (rc != 0) throw new InvalidOperationException("SHFileOperation failed rc=" + rc + " for " + path);
-    if (op.fAnyOperationsAborted) throw new InvalidOperationException("SHFileOperation aborted for " + path);
-    return rc;
+
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IShellItem item);
+
+  public static void SendToRecycleBin(string path) {
+    var clsid = new Guid("3AD05575-8857-4850-9277-11B85BDB8E09");
+    var op = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(clsid));
+    IShellItem item = null;
+    try {
+      var iid = typeof(IShellItem).GUID;
+      SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item);
+      // FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE | FOF_NOERRORUI | FOF_SILENT.
+      // Do not use FOF_NOCONFIRMATION: it can confirm permanent deletion.
+      op.SetOperationFlags(0x00180404);
+      op.DeleteItem(item, IntPtr.Zero);
+      op.PerformOperations();
+      bool aborted;
+      op.GetAnyOperationsAborted(out aborted);
+      if (aborted) throw new InvalidOperationException("Windows did not recycle " + path);
+    } finally {
+      if (item != null) Marshal.ReleaseComObject(item);
+      Marshal.ReleaseComObject(op);
+    }
   }
 }
 "@
@@ -973,7 +989,6 @@ function parseArgs(argv) {
     packageDir: '',
     sandboxRoot: '',
     reportOut: '',
-    keepCache: false,
     skipRecycle: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
@@ -981,7 +996,6 @@ function parseArgs(argv) {
     if (arg === '--package-dir') parsed.packageDir = argv[++i] || ''
     else if (arg === '--sandbox-root') parsed.sandboxRoot = argv[++i] || ''
     else if (arg === '--report-out') parsed.reportOut = argv[++i] || ''
-    else if (arg === '--keep-cache') parsed.keepCache = true
     else if (arg === '--skip-recycle') parsed.skipRecycle = true
     else throw new Error(`Unknown option: ${arg}`)
   }
@@ -995,6 +1009,13 @@ export async function runAcceptance(options = {}) {
   const paths = buildAcceptancePaths({
     sandboxRoot: options.sandboxRoot || undefined,
   })
+  const resolvedParent = await realpath(path.dirname(paths.sandboxRoot))
+  assert.equal(resolvedParent.toLowerCase(), path.dirname(paths.sandboxRoot).toLowerCase(), 'sandbox parent must not redirect through a link')
+  const reportOut = options.reportOut ? path.resolve(options.reportOut) : null
+  if (reportOut) {
+    const relative = path.relative(paths.sandboxRoot, reportOut)
+    assert.ok(relative.startsWith('..' + path.sep) || path.isAbsolute(relative), 'save the report outside the disposable sandbox')
+  }
   const realLocalAppData = process.env.LOCALAPPDATA
   assert.ok(realLocalAppData && path.isAbsolute(realLocalAppData), 'LOCALAPPDATA is required')
   const realDshLocalAppData = path.join(realLocalAppData, 'DSH-Portable')
@@ -1004,6 +1025,7 @@ export async function runAcceptance(options = {}) {
     startedAt: new Date().toISOString(),
     paths,
     preFlightLocalAppDataCount: preFlightC.files.size,
+    input: { kind: options.packageDir ? 'supplied-directory' : 'local-build' },
     cases: {},
   }
 
@@ -1012,8 +1034,9 @@ export async function runAcceptance(options = {}) {
   let activeSession = null
   let activeRoot = null
 
+  // Claim a new directory, never reuse or recycle a caller's existing directory.
+  await mkdir(paths.sandboxRoot)
   try {
-    await mkdir(paths.sandboxRoot, { recursive: true })
     await mkdir(paths.tempDir, { recursive: true })
     await mkdir(paths.cacheDir, { recursive: true })
 
@@ -1023,6 +1046,7 @@ export async function runAcceptance(options = {}) {
       const candidateZip = path.join(suppliedDir, 'DSH-Portable-windows-x64-offline.zip')
       if (existsSync(candidateZip)) {
         zipPath = candidateZip
+        report.input.kind = 'supplied-zip'
       } else if (existsSync(path.join(suppliedDir, 'DeepSeek-Herness.exe'))) {
         await cp(suppliedDir, paths.primaryRoot, { recursive: true, force: true })
       } else {
@@ -1038,6 +1062,9 @@ export async function runAcceptance(options = {}) {
     }
 
     if (zipPath) {
+      const hash = createHash('sha256')
+      for await (const chunk of createReadStream(zipPath)) hash.update(chunk)
+      report.input.archiveSha256 = hash.digest('hex')
       await extractPortableZip(zipPath, paths.primaryRoot)
     }
 
@@ -1391,13 +1418,6 @@ internal static class BootstrapWebViewProbe {
     assert.equal(legacyFieldPresence.modernCount, 0)
     assert.equal(legacyFieldPresence.legacyToggleChecked, 'false')
 
-    await evaluate(activeSession.client, `(() => {
-      const btn = document.querySelector('[data-dsh-portable-legacy-field="keepCacheInPortableFolder"] button[role="switch"]');
-      if (!btn) throw new Error('missing legacy overlay keepCacheInPortableFolder switch');
-      btn.click();
-      return btn.getAttribute('aria-checked');
-    })()`)
-
     await openSettingsSection(activeSession.client, 'portable-updates')
     await waitForPortableSettingsLoaded(activeSession.client, '[data-dsh-portable-legacy-field="customUpdateMirror"]')
     await evaluate(activeSession.client, `(() => {
@@ -1412,6 +1432,15 @@ internal static class BootstrapWebViewProbe {
       return input.value;
     })()`)
 
+    await openSettingsSection(activeSession.client, 'portable')
+    await waitForPortableSettingsLoaded(activeSession.client, '[data-dsh-portable-legacy-field="keepCacheInPortableFolder"]')
+    await evaluate(activeSession.client, `(() => {
+      const btn = document.querySelector('[data-dsh-portable-legacy-field="keepCacheInPortableFolder"] button[role="switch"]');
+      if (!btn) throw new Error('missing legacy overlay keepCacheInPortableFolder switch');
+      btn.click();
+      return btn.getAttribute('aria-checked');
+    })()`)
+
     const legacySaved = await waitForFileValue(
       () => readSettingsJson(paths.legacyRoot),
       data => data?.keepCacheInPortableFolder === true
@@ -1419,12 +1448,33 @@ internal static class BootstrapWebViewProbe {
       'legacy sandbox launcher-settings.json',
     )
 
+    const legacyPidFile = path.join(paths.legacyRoot, 'data', 'runtime', 'desktop-host.pid')
+    const firstPid = Number((await readFile(legacyPidFile, 'utf8')).trim())
+    assert.ok(Number.isInteger(firstPid) && firstPid > 0, 'legacy host PID must be recorded')
+    const { debugPort, page: firstPage } = activeSession
+    await evaluate(activeSession.client, `(() => {
+      const row = document.querySelector('[data-dsh-portable-legacy-field="keepCacheInPortableFolder"]');
+      const restart = row?.querySelector('button:not([role="switch"])');
+      if (!restart || !restart.getClientRects().length) throw new Error('legacy Restart now is not visible');
+      setTimeout(() => restart.click(), 0);
+      return true;
+    })()`)
     activeSession.client.close()
-    await stopPortableSandbox(paths.legacyRoot, activeSession.env)
-    activeSession = null
-
-    // Restart legacy sandbox and verify shell overlay initializes ON + saved mirror URL.
-    activeSession = await launchHiddenNativeSession(paths.legacyRoot, { sandboxRoot: paths.sandboxRoot, tempDir: paths.tempDir })
+    const nextPage = await waitForPage(debugPort, firstPage.id, 45000)
+    const restartedClient = new CdpClient(nextPage.webSocketDebuggerUrl)
+    activeSession.client = restartedClient
+    await restartedClient.open()
+    await restartedClient.send('Runtime.enable')
+    await waitForNativeWorkspace(restartedClient)
+    const nextPid = await waitForFileValue(
+      async () => Number((await readFile(legacyPidFile, 'utf8')).trim()),
+      pid => Number.isInteger(pid) && pid > 0 && pid !== firstPid,
+      'a new native process after clicking Restart now',
+    )
+    assert.throws(() => process.kill(firstPid, 0), { code: 'ESRCH' })
+    const restartLog = await readFile(path.join(paths.legacyRoot, 'data', 'logs', 'launcher.log'), 'utf8')
+    assert.match(restartLog, /\[restart-host\] request-accepted id=host-restart-/)
+    assert.match(restartLog, new RegExp('relaunch-scheduled afterPid=' + firstPid + '\\b'))
     await openSettingsSection(activeSession.client, 'portable')
     await waitForPortableSettingsLoaded(activeSession.client, '[data-dsh-portable-legacy-field="keepCacheInPortableFolder"]')
     const legacyAfterRestartToggle = await evaluate(activeSession.client,
@@ -1444,6 +1494,8 @@ internal static class BootstrapWebViewProbe {
 
     report.cases.GUI04 = {
       passed: true,
+      coverage: 'synthetic-legacy-bridge',
+      restart: { triggeredBy: 'settings-button', firstPid, nextPid },
       saved: legacySaved,
       restartedToggleChecked: legacyAfterRestartToggle,
       restartedMirrorValue: legacyAfterRestartMirror,
@@ -1662,6 +1714,7 @@ internal static class OfflinePreserveProbe {
 
     report.cases.GUI05 = {
       passed: true,
+      coverage: 'mirror-routing-and-synthetic-core-preservation',
       insecureMirrorStatus: insecureRejectStatus,
       customMirrorRequestsFirst: mirrorServer.requests.length,
       fallbackAttempted: blockedProxy.connects.length,
@@ -1670,6 +1723,11 @@ internal static class OfflinePreserveProbe {
       offlinePreservedDshVersion: preservedComponents.dshVersion,
       offlinePreservedSha: preservedComponents.dshPackageSetSha256,
     }
+  } catch (error) {
+    report.failure = { message: error.message }
+    report.completedAt = new Date().toISOString()
+    await writeFile(paths.reportFile, JSON.stringify(report, null, 2) + '\n')
+    throw error
   } finally {
     activeSession?.client?.close()
     if (activeRoot && activeSession?.env) {
@@ -1694,99 +1752,50 @@ internal static class OfflinePreserveProbe {
       path.join(paths.offlineUpgradeRoot, 'new-staged'),
     ]) {
       const junctionsDir = path.join(rootWithJunctions, 'data', 'dsh-home', 'profiles', 'node_modules')
-      if (existsSync(junctionsDir)) {
-        await rm(junctionsDir, { recursive: true, force: true })
-      }
+      const entry = await lstat(junctionsDir).catch(error => { if (error.code !== 'ENOENT') throw error })
+      if (entry?.isSymbolicLink()) await rm(junctionsDir)
     }
     const { sid, recycleDir } = await findUserRecycleBinDir()
-    const verified = []
-    const capacityBlocked = []
-    const blockedPaths = new Set()
-    const SAFE_OVER_QUOTA_ITEM_BYTES = 180 * 1024 * 1024
-    const initialCap = await inspectDDriveRecycleBinCapacity(recycleDir)
-    let rbUsedBytes = initialCap.usedBytes
-    const rbMaxCapacityBytes = initialCap.maxCapacityBytes
-
-    async function recycleTreeSafely(targetDir, depth = 0) {
-      if (!existsSync(targetDir)) return
-      const resolvedTarget = path.win32.resolve(targetDir).toLowerCase()
-      if (blockedPaths.has(resolvedTarget)) return
-      const bytes = await measureDirectoryBytes(targetDir)
-      const fitsQuota = rbMaxCapacityBytes <= 0 || (rbUsedBytes + bytes <= rbMaxCapacityBytes)
-      if (fitsQuota || bytes <= SAFE_OVER_QUOTA_ITEM_BYTES) {
-        await sendDirectoriesToRecycleBin([targetDir])
-        rbUsedBytes += bytes
-        const matched = await verifyRecycleBinEntries(recycleDir, [targetDir])
-        verified.push(...matched)
-        return
-      }
-      if (depth < 3) {
-        const entries = await readdir(targetDir, { withFileTypes: true })
-        const childDirs = entries.filter(e => e.isDirectory()).map(e => path.join(targetDir, e.name))
-        if (childDirs.length > 0) {
-          for (const childDir of childDirs) {
-            await recycleTreeSafely(childDir, depth + 1)
-          }
-          if (existsSync(targetDir)) {
-            const remainingBytes = await measureDirectoryBytes(targetDir)
-            const remainingEntries = await readdir(targetDir)
-            if (remainingEntries.length === 0 || remainingBytes <= SAFE_OVER_QUOTA_ITEM_BYTES) {
-              const afterFits = rbMaxCapacityBytes <= 0 || (rbUsedBytes + remainingBytes <= rbMaxCapacityBytes)
-              if (afterFits || remainingBytes <= SAFE_OVER_QUOTA_ITEM_BYTES) {
-                await sendDirectoriesToRecycleBin([targetDir])
-                rbUsedBytes += remainingBytes
-                const matched = await verifyRecycleBinEntries(recycleDir, [targetDir])
-                verified.push(...matched)
-                return
-              }
-            }
-          }
-          blockedPaths.add(resolvedTarget)
-          return
+    const resolvedRoot = await realpath(paths.sandboxRoot)
+    assert.equal(resolvedRoot.toLowerCase(), paths.sandboxRoot.toLowerCase(), 'sandbox must not redirect through a link')
+    const bytes = await measureDirectoryBytes(resolvedRoot)
+    const { usedBytes, maxCapacityBytes } = await inspectDDriveRecycleBinCapacity(recycleDir)
+    // A large directory can disappear without a recoverable Shell receipt.
+    // Preserve it for explicit cleanup rather than attempting a bulk move.
+    const bulkLimitBytes = 1024 * 1024 * 1024
+    if (bytes <= bulkLimitBytes && maxCapacityBytes > 0 && usedBytes + bytes <= maxCapacityBytes) {
+      try {
+        await sendDirectoriesToRecycleBin([resolvedRoot])
+        const verified = await verifyRecycleBinEntries(recycleDir, [resolvedRoot])
+        report.cases.GUI07 = {
+          passed: true,
+          sid,
+          recycleDir,
+          recycledCount: verified.length,
+          recycled: verified.map(item => ({
+            originalPath: item.parsed.originalPath,
+            infoFile: item.infoFile,
+            payloadFile: item.payloadFile,
+          })),
+          capacityBlocked: [],
         }
+      } catch (error) {
+        report.cases.GUI07 = { passed: false, path: resolvedRoot, bytes, error: error.message }
       }
-      blockedPaths.add(resolvedTarget)
-      capacityBlocked.push({
-        path: targetDir,
-        bytes,
-        mb: Number((bytes / (1024 * 1024)).toFixed(2)),
-        recycleBinUsedMB: Number((rbUsedBytes / (1024 * 1024)).toFixed(2)),
-        recycleBinMaxCapacityMB: Number((rbMaxCapacityBytes / (1024 * 1024)).toFixed(2)),
-        reason: 'recycle-bin-over-capacity-preserved-no-permanent-delete',
-      })
-    }
-
-    for (const candidate of [
-      paths.primaryRoot,
-      paths.legacyRoot,
-      paths.offlineUpgradeRoot,
-      paths.sandboxRoot,
-      paths.tempDir,
-      ...(options.keepCache ? [] : [paths.cacheDir]),
-    ]) {
-      await recycleTreeSafely(candidate, 0)
-    }
-
-    report.cases.GUI07 = {
-      passed: verified.length > 0,
-      sid,
-      recycleDir,
-      recycledCount: verified.length,
-      recycled: verified.map(item => ({
-        originalPath: item.parsed.originalPath,
-        infoFile: item.infoFile,
-        payloadFile: item.payloadFile,
-      })),
-      capacityBlocked,
+    } else {
+      report.cases.GUI07 = {
+        passed: false,
+        capacityBlocked: [{ path: resolvedRoot, bytes, usedBytes, maxCapacityBytes, bulkLimitBytes }],
+      }
     }
   } else {
-    report.cases.GUI07 = { passed: true, skipped: true }
+    report.cases.GUI07 = { passed: false, skipped: true }
   }
 
   report.completedAt = new Date().toISOString()
-  if (options.reportOut) {
-    await mkdir(path.dirname(options.reportOut), { recursive: true })
-    await writeFile(options.reportOut, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+  if (reportOut) {
+    await mkdir(path.dirname(reportOut), { recursive: true })
+    await writeFile(reportOut, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
   }
   return report
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
@@ -7,9 +7,53 @@ import path from 'node:path'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const host = path.join(root, 'launcher', 'portable-host.mjs')
+
+test('legacy catalog fallback respects caller cancellation and leaves custom requests alone', { skip: process.platform !== 'win32' }, async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'dsh-host-market-'))
+  const entry = path.join(temp, 'entry.mjs')
+  const preload = `
+    globalThis.calls = []
+    globalThis.fetch = async (input, init) => {
+      calls.push(input)
+      if (init?.signal?.aborted) throw init.signal.reason
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.includes('slow.json')) {
+        globalThis.cancelCatalog()
+        return new Response(null, { status: 502 })
+      }
+      return new URL(url).hostname === 'fastly.jsdelivr.net'
+        ? Response.json({ plugins: [] }) : new Response(null, { status: 502 })
+    }
+  `
+  await writeFile(entry, `
+    import assert from 'node:assert/strict'
+    const url = 'https://cdn.jsdelivr.net/npm/audit-catalog/index.json'
+    assert.deepEqual(await (await fetch(url)).json(), { plugins: [] })
+    assert.equal(calls.length, 2)
+    calls.length = 0
+    const custom = new Request(url, { headers: { 'x-audit': 'custom' } })
+    assert.equal((await fetch(custom)).status, 502)
+    assert.deepEqual(calls, [custom])
+    calls.length = 0
+    const controller = new AbortController()
+    globalThis.cancelCatalog = () => controller.abort()
+    await assert.rejects(fetch(url.replace('index.json', 'slow.json'), { signal: controller.signal }), { name: 'AbortError' })
+    assert.equal(calls.length, 1)
+    await assert.rejects(fetch(url, { signal: controller.signal }), { name: 'AbortError' })
+    assert.equal(calls.length, 1)
+    process.exit(0)
+  `)
+  const launch = promisify(execFile)
+  await launch(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload), host, entry], {
+    env: { ...process.env, DSH_PORTABLE_CONTROL_PIPE: '\\\\.\\pipe\\dsh-market-' + randomUUID(),
+      DSH_PORTABLE_CONTROL_TOKEN: randomUUID(), DSH_PORTABLE_STATE_ROOT: temp, DSH_PORTABLE_BASE_STATE_ROOT: temp },
+    timeout: 10000, windowsHide: true,
+  })
+})
 
 test('a failed official import retains a failed startup profile', { skip: process.platform !== 'win32' }, async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'dsh-host-failed-'))
