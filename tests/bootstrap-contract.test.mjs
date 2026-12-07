@@ -121,7 +121,7 @@ using System.IO;
 namespace DshPortableBootstrap {
   internal static class DestinationProbe {
     private static void Main(string[] args) {
-      string parent = args[0];
+      string parent = Path.GetFullPath(args[0]);
       string portable = Path.Combine(parent, "Renamed Portable");
       Directory.CreateDirectory(Path.Combine(portable, "runtime", "node"));
       Directory.CreateDirectory(Path.Combine(portable, "app"));
