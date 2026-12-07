@@ -86,8 +86,9 @@ internal static class Probe {
     Assert(LauncherSettings.IsValidEnvironmentId("research-1"), "named env");
     Assert(!LauncherSettings.IsValidEnvironmentId("con"), "reject reserved device");
     Assert(!LauncherSettings.IsValidEnvironmentId("../escape"), "reject traversal");
-    Assert(LauncherSettings.ResolveEnvDataRoot(root, "default") == Path.Combine(root, "data"), "default data root");
-    Assert(LauncherSettings.ResolveEnvDataRoot(root, "research-1") == Path.Combine(root, "environments", "research-1", "data"), "named data root");
+    string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+    Assert(LauncherSettings.ResolveEnvDataRoot(root, "default") == Path.Combine(fullRoot, "data"), "default data root");
+    Assert(LauncherSettings.ResolveEnvDataRoot(root, "research-1") == Path.Combine(fullRoot, "environments", "research-1", "data"), "named data root");
 
     // Atomic read-merge-write preserves unknown keys
     LauncherSettings.Update(root, s => {
