@@ -1,0 +1,31 @@
+{
+  "version": "0.9.21",
+  "zh": {
+    "summary": "修复 Windows 便携启动器的目录选择和显示，以及旧内核下便携缓存和插件索引的操作。",
+    "highlights": [
+      "Windows 启动器使用系统文件夹选择器，识别使用压缩运行时的现有便携目录，避免在选定的安装目录中再创建一层 DSH-Portable（#284）。",
+      "启动器窗口可调整大小，按显示缩放和文字高度重新布局（#284）。",
+      "修复旧内核设置页中切换便携缓存后「立即重启」无反应的问题；取消兼容模式下的插件索引请求时不再继续重试（#285）。"
+    ],
+    "upgradeNotes": [
+      "Portable 与 DSH 内核仍独立更新；Windows 更新现有目录时无需新建目录，也不要求切换已选内核。"
+    ],
+    "acknowledgements": [
+      "感谢 @Ethternet 报告启动器、原地更新和高 DPI 问题（#284）；感谢 @a4you2163 验证并报告旧内核的便携缓存和插件索引问题（#285）。"
+    ]
+  },
+  "en": {
+    "summary": "Fixes Windows portable launcher destination selection and layout, and legacy core actions for portable cache and plugin indexes.",
+    "highlights": [
+      "The Windows launcher uses the system folder picker and recognizes existing installations with a packed runtime without creating a second DSH-Portable folder inside them (#284).",
+      "The launcher window is resizable and lays out text according to display scaling and measured text height (#284).",
+      "Fixes the legacy Settings panel's Restart now action after switching portable cache. Cancelling a plugin index request now stops compatibility retries (#285)."
+    ],
+    "upgradeNotes": [
+      "Portable and the DSH core still update separately. An in-place Windows upgrade does not require a new folder or switching the selected core."
+    ],
+    "acknowledgements": [
+      "Thanks to @Ethternet for reporting launcher, in-place upgrade, and high-DPI issues (#284), and to @a4you2163 for testing and reporting portable cache and plugin index issues on older cores (#285)."
+    ]
+  }
+}

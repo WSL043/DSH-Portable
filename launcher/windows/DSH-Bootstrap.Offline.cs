@@ -570,29 +570,29 @@ namespace DshPortableBootstrap
         private interface INativeFileDialog
         {
             [PreserveSig] int ShowDialogWindow(IntPtr ownerHandle);
-            int SetFilterSpecs(uint count, IntPtr specs);
-            int SetActiveFilterIndex(uint index);
-            int GetActiveFilterIndex(out uint index);
-            int RegisterEvents(IntPtr events, out uint token);
-            int UnregisterEvents(uint token);
-            int ApplyOptions(uint flags);
-            int ReadOptions(out uint flags);
-            int ApplyDefaultFolder(INativeShellItem item);
-            int ApplyFolder(INativeShellItem item);
-            int ReadFolder(out INativeShellItem item);
-            int ReadSelection(out INativeShellItem item);
-            int ApplyName([MarshalAs(UnmanagedType.LPWStr)] string name);
-            int ReadName([MarshalAs(UnmanagedType.LPWStr)] out string name);
-            int ApplyTitle([MarshalAs(UnmanagedType.LPWStr)] string caption);
-            int ApplyConfirmText([MarshalAs(UnmanagedType.LPWStr)] string label);
-            int ApplyNameCaption([MarshalAs(UnmanagedType.LPWStr)] string label);
-            int ReadResult(out INativeShellItem item);
-            int AppendPlace(INativeShellItem item, int placement);
-            int ApplyDefaultExt([MarshalAs(UnmanagedType.LPWStr)] string ext);
-            int Dismiss(int hr);
-            int ApplyClientId(ref Guid id);
-            int ResetClientData();
-            int ApplyFilter(IntPtr filter);
+            void SetFilterSpecs(uint count, IntPtr specs);
+            void SetActiveFilterIndex(uint index);
+            void GetActiveFilterIndex(out uint index);
+            void RegisterEvents(IntPtr events, out uint token);
+            void UnregisterEvents(uint token);
+            void ApplyOptions(uint flags);
+            void ReadOptions(out uint flags);
+            void ApplyDefaultFolder(INativeShellItem item);
+            void ApplyFolder(INativeShellItem item);
+            void ReadFolder(out INativeShellItem item);
+            void ReadSelection(out INativeShellItem item);
+            void ApplyName([MarshalAs(UnmanagedType.LPWStr)] string name);
+            void ReadName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+            void ApplyTitle([MarshalAs(UnmanagedType.LPWStr)] string caption);
+            void ApplyConfirmText([MarshalAs(UnmanagedType.LPWStr)] string label);
+            void ApplyNameCaption([MarshalAs(UnmanagedType.LPWStr)] string label);
+            void ReadResult(out INativeShellItem item);
+            void AppendPlace(INativeShellItem item, int placement);
+            void ApplyDefaultExt([MarshalAs(UnmanagedType.LPWStr)] string ext);
+            void Dismiss(int hr);
+            void ApplyClientId(ref Guid id);
+            void ResetClientData();
+            void ApplyFilter(IntPtr filter);
         }
 
         [ComImport]
@@ -600,11 +600,11 @@ namespace DshPortableBootstrap
         [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface INativeShellItem
         {
-            int OpenHandler(IntPtr ctx, ref Guid handlerId, ref Guid targetIid, out IntPtr obj);
-            int ReadParent(out INativeShellItem parent);
+            void OpenHandler(IntPtr ctx, ref Guid handlerId, ref Guid targetIid, out IntPtr obj);
+            void ReadParent(out INativeShellItem parent);
             [PreserveSig] int ReadDisplayName(uint kind, out IntPtr textPtr);
-            int ReadAttributes(uint mask, out uint flags);
-            int CompareItem(INativeShellItem other, uint hint, out int order);
+            void ReadAttributes(uint mask, out uint flags);
+            void CompareItem(INativeShellItem other, uint hint, out int order);
         }
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
@@ -619,7 +619,9 @@ namespace DshPortableBootstrap
             rawDialog = null;
             Type dialogType = Type.GetTypeFromCLSID(ClsidFileOpenDialog);
             if (dialogType == null) return false;
-            object instance = Activator.CreateInstance(dialogType);
+            object instance;
+            try { instance = Activator.CreateInstance(dialogType); }
+            catch (COMException) { return false; }
             INativeFileDialog dialog = instance as INativeFileDialog;
             if (dialog == null)
             {
@@ -683,7 +685,7 @@ namespace DshPortableBootstrap
                                 if (resultItem.ReadDisplayName(SigdnFileSysPath, out pathPtr) == 0 && pathPtr != IntPtr.Zero)
                                 {
                                     selectedPath = Marshal.PtrToStringUni(pathPtr);
-                                    return !String.IsNullOrWhiteSpace(selectedPath);
+                                    if (!String.IsNullOrWhiteSpace(selectedPath)) return true;
                                 }
                             }
                             finally
@@ -691,7 +693,6 @@ namespace DshPortableBootstrap
                                 if (pathPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(pathPtr);
                             }
                         }
-                        return false;
                     }
                 }
                 catch
