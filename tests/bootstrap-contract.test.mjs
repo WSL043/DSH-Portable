@@ -53,9 +53,10 @@ test('interactive first launch lets the user choose the portable parent folder',
   const bootstrap = await readBootstrapSource()
   assert.match(bootstrap, /internal bool DestinationExplicit;/)
   assert.match(bootstrap, /options\.DestinationExplicit = true;/)
+  assert.match(bootstrap, /BootstrapFolderPicker\.TryPickFolder/)
   assert.match(bootstrap, /FolderBrowserDialog/)
   assert.match(bootstrap, /BootstrapText\.L\("选择 DSH-Portable 的保存位置", "Choose where to save DSH-Portable"\)/)
-  assert.match(bootstrap, /BootstrapInstaller\.ResolveSelectedDestination\(dialog\.SelectedPath\)/)
+  assert.match(bootstrap, /BootstrapInstaller\.ResolveSelectedDestination\(pickedFolder\)/)
   assert.match(bootstrap, /if \(!options\.DestinationExplicit && !BootstrapInstaller\.IsCompletePortable\(options\.Destination\) && !BootstrapInstaller\.HasPendingUpdate\(options\.Destination\)\)/)
 })
 
@@ -129,6 +130,20 @@ namespace DshPortableBootstrap {
       File.WriteAllText(Path.Combine(portable, "app", "package.json"), "{}");
       if (BootstrapInstaller.ResolveSelectedDestination(portable) != portable)
         throw new Exception("An existing installation must be used in place.");
+      string capsulePortable = Path.Combine(parent, "Capsule Portable");
+      Directory.CreateDirectory(Path.Combine(capsulePortable, "runtime", "node"));
+      File.WriteAllText(Path.Combine(capsulePortable, "DeepSeek-Herness.exe"), "");
+      File.WriteAllText(Path.Combine(capsulePortable, "runtime", "node", "node.exe"), "");
+      File.WriteAllText(Path.Combine(capsulePortable, "runtime-capsule.json"), "{}");
+      File.WriteAllText(Path.Combine(capsulePortable, "runtime", "DSH-App.dshpack"), "x");
+      if (!BootstrapInstaller.IsCompletePortable(capsulePortable))
+        throw new Exception("A capsule-layout portable directory must be recognized as complete.");
+      if (BootstrapInstaller.ResolveSelectedDestination(capsulePortable) != capsulePortable)
+        throw new Exception("A capsule-layout installation must be used in place.");
+      string namedEmpty = Path.Combine(parent, "empty-root", "DSH-Portable");
+      Directory.CreateDirectory(namedEmpty);
+      if (BootstrapInstaller.ResolveSelectedDestination(namedEmpty) != namedEmpty)
+        throw new Exception("A folder already named DSH-Portable must not nest another DSH-Portable.");
       if (BootstrapInstaller.ResolveSelectedDestination(parent) != Path.Combine(parent, "DSH-Portable"))
         throw new Exception("A parent still receives the default child folder.");
       string drive = Path.GetPathRoot(parent);
@@ -140,6 +155,87 @@ namespace DshPortableBootstrap {
 `)
     await compileBootstrap(executable, [...bootstrapSources, sourceFile], ['/main:DshPortableBootstrap.DestinationProbe'])
     await execFileAsync(executable, [root], { windowsHide: true, timeout: 10000 })
+  } finally {
+    await removeTestRoot(root)
+  }
+})
+
+test('modern COM folder picker initializes quickly on Desktop and standalone bootstrap window is sizable and DPI-safe', { skip: process.platform !== 'win32' }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-bootstrap-ui-dpi-'))
+  try {
+    const sourceFile = path.join(root, 'ui-picker-probe.cs')
+    const executable = path.join(root, 'ui-picker-probe.exe')
+    await writeFile(sourceFile, `
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Reflection;
+using System.Windows.Forms;
+namespace DshPortableBootstrap {
+  internal static class UiPickerProbe {
+    [STAThread]
+    private static void Main(string[] args) {
+      Application.EnableVisualStyles();
+      Application.SetCompatibleTextRenderingDefault(false);
+
+      // 1. Verify modern COM IFileDialog initializes promptly on Desktop without SHBrowseForFolder hang.
+      Stopwatch sw = Stopwatch.StartNew();
+      object rawDialog;
+      bool created = BootstrapFolderPicker.TryCreateAndConfigureModernDialog(
+        "Choose where to save DSH-Portable",
+        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+        out rawDialog);
+      sw.Stop();
+      BootstrapFolderPicker.ReleaseDialog(rawDialog);
+      if (!created) throw new Exception("Modern COM IFileDialog failed to initialize.");
+      if (sw.ElapsedMilliseconds > 3000) throw new Exception("Modern COM IFileDialog initialization took too long: " + sw.ElapsedMilliseconds + "ms");
+
+      // 2. Verify standalone BootstrapWindow is Sizable, Maximizable, and lays out long error text without clipping or overlap.
+      BootstrapOptions opts = new BootstrapOptions { Destination = args[0] + "\\\\DSH-Portable", UpgradeExisting = false };
+      using (BootstrapWindow win = new BootstrapWindow(opts)) {
+        if (win.FormBorderStyle != FormBorderStyle.Sizable)
+          throw new Exception("Standalone bootstrap window must be Sizable, got " + win.FormBorderStyle);
+        if (!win.MaximizeBox)
+          throw new Exception("Standalone bootstrap window must allow maximizing.");
+        IntPtr _ = win.Handle;
+        BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        Label title = (Label)typeof(BootstrapWindow).GetField("titleLabel", flags).GetValue(win);
+        Label status = (Label)typeof(BootstrapWindow).GetField("statusLabel", flags).GetValue(win);
+        Label location = (Label)typeof(BootstrapWindow).GetField("locationLabel", flags).GetValue(win);
+        Button button = (Button)typeof(BootstrapWindow).GetField("actionButton", flags).GetValue(win);
+        LinkLabel link = (LinkLabel)typeof(BootstrapWindow).GetField("offlineLink", flags).GetValue(win);
+        typeof(BootstrapWindow).GetField("failed", flags).SetValue(win, true);
+        status.Text = "目标目录已经存在但内容不完整。为避免覆盖数据，请删除该空目录或把下载器移到其他位置后重试，或直接选择已有的 DSH-Portable 便携目录进行原地更新。";
+        link.Visible = true;
+        win.LayoutStandalone();
+
+        int measuredStatus = TextRenderer.MeasureText(status.Text, status.Font, new Size(status.Width, int.MaxValue), TextFormatFlags.WordBreak).Height;
+        if (status.Height < measuredStatus)
+          throw new Exception("Status text clipped: label height " + status.Height + " < measured " + measuredStatus);
+        if (title.Bottom > status.Top)
+          throw new Exception("Title overlaps status: " + title.Bottom + " > " + status.Top);
+        if (status.Bottom > location.Top)
+          throw new Exception("Status overlaps location: " + status.Bottom + " > " + location.Top);
+        if (location.Bottom > button.Top || location.Bottom > link.Top)
+          throw new Exception("Location overlaps footer controls.");
+        if (button.Right > win.ClientSize.Width || button.Bottom > win.ClientSize.Height)
+          throw new Exception("Action button clipped outside ClientSize.");
+        if (link.Right > button.Left)
+          throw new Exception("Offline link overlaps action button.");
+
+        // Resize wider and confirm right-aligned button tracks the new width.
+        int oldBtnRight = button.Right;
+        win.ClientSize = new Size(win.ClientSize.Width + 180, win.ClientSize.Height + 80);
+        win.LayoutStandalone();
+        if (button.Right <= oldBtnRight + 100)
+          throw new Exception("Resizing window did not reflow action button.");
+      }
+    }
+  }
+}
+`)
+    await compileBootstrap(executable, [...bootstrapSources, sourceFile], ['/main:DshPortableBootstrap.UiPickerProbe'])
+    await execFileAsync(executable, [root], { windowsHide: true, timeout: 15000 })
   } finally {
     await removeTestRoot(root)
   }

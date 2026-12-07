@@ -8,6 +8,7 @@ using System.IO;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Security.Cryptography;
@@ -319,7 +320,10 @@ namespace DshPortableBootstrap
             BootstrapOptions options = new BootstrapOptions();
             bool remoteManifestExplicit = false;
             string executableDirectory = Path.GetDirectoryName(Application.ExecutablePath);
-            options.Destination = Path.Combine(executableDirectory, "DSH-Portable");
+            options.Destination = (BootstrapInstaller.IsCompletePortable(executableDirectory)
+                || BootstrapInstaller.HasPendingUpdate(executableDirectory))
+                ? executableDirectory
+                : Path.Combine(executableDirectory, "DSH-Portable");
 
             for (int index = 0; index < args.Length; index += 1)
             {
@@ -432,7 +436,7 @@ namespace DshPortableBootstrap
                         options.ManifestUrl,
                         ResolveProductStateRoot(),
                         cancellationToken,
-                        TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                        TimeSpan.FromSeconds(12)).ConfigureAwait(false);
                     payload = ValidateManifest(manifest);
                     ValidateRemoteUri(payload.Url, options.AllowHttp, "payload");
                     int compared = ComparePortableVersions(installedVersion, manifest.Version);
@@ -646,7 +650,9 @@ namespace DshPortableBootstrap
         {
             return File.Exists(Path.Combine(root, "DeepSeek-Herness.exe"))
                 && File.Exists(Path.Combine(root, "runtime", "node", "node.exe"))
-                && File.Exists(Path.Combine(root, "app", "package.json"));
+                && (File.Exists(Path.Combine(root, "app", "package.json"))
+                    || (File.Exists(Path.Combine(root, "runtime-capsule.json"))
+                        && File.Exists(Path.Combine(root, "runtime", "DSH-App.dshpack"))));
         }
 
         private static string ReadInstalledPortableVersion(string root)
@@ -1030,11 +1036,20 @@ namespace DshPortableBootstrap
         internal static string ResolveSelectedDestination(string selectedPath)
         {
             string selected = Path.GetFullPath(selectedPath);
-            // A folder picker may return either an installation or its parent.
-            // Do not create a nested DSH-Portable inside an existing installation.
-            if (!String.IsNullOrEmpty(Path.GetDirectoryName(selected)) && (IsCompletePortable(selected) || HasPendingUpdate(selected)))
+            string parentDir = Path.GetDirectoryName(selected);
+            // A folder picker may return an existing installation, its parent, or an empty target named DSH-Portable.
+            if (!String.IsNullOrEmpty(parentDir) && (IsCompletePortable(selected) || HasPendingUpdate(selected)))
                 return selected;
-            return Path.Combine(selected, "DSH-Portable");
+            string child = Path.Combine(selected, "DSH-Portable");
+            if (IsCompletePortable(child) || HasPendingUpdate(child))
+                return child;
+            if (!String.IsNullOrEmpty(parentDir))
+            {
+                string folderName = Path.GetFileName(selected.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (String.Equals(folderName, "DSH-Portable", StringComparison.OrdinalIgnoreCase))
+                    return selected;
+            }
+            return child;
         }
 
         internal static bool HasPendingUpdate(string destination) { return File.Exists(JournalPathFor(destination)); }
@@ -1346,7 +1361,7 @@ namespace DshPortableBootstrap
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (m.Msg == 0x02E0 && options != null && options.UpgradeExisting) LayoutUpgrade();
+            if (m.Msg == 0x02E0 && options != null) LayoutWindow();
         }
 
         protected override void Dispose(bool disposing)
@@ -1360,10 +1375,11 @@ namespace DshPortableBootstrap
             this.options = options;
             Text = "DSH-Portable";
             StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
             MinimizeBox = true;
-            ClientSize = new Size(520, 220);
+            MinimumSize = new Size(ScalePx(560), ScalePx(260));
+            ClientSize = new Size(ScalePx(620), ScalePx(300));
             BackColor = Color.FromArgb(250, 250, 250);
             Font = new Font("Segoe UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -1380,7 +1396,7 @@ namespace DshPortableBootstrap
                 Text = BootstrapText.L("正在检查本地运行环境…", "Checking the local runtime…"),
                 Location = new Point(28, 65),
                 Size = new Size(464, 24),
-                AutoEllipsis = true,
+                AutoEllipsis = false,
             };
             locationLabel = new Label
             {
@@ -1439,12 +1455,13 @@ namespace DshPortableBootstrap
             Controls.Add(activityRing);
             Controls.Add(actionButton);
             Controls.Add(offlineLink);
+            Resize += delegate { LayoutWindow(); };
             if (options.UpgradeExisting)
             {
                 FormBorderStyle = FormBorderStyle.Sizable;
                 MaximizeBox = true;
-                MinimumSize = new Size(900, 620);
-                ClientSize = new Size(1024, 720);
+                MinimumSize = new Size(ScalePx(900), ScalePx(620));
+                ClientSize = new Size(ScalePx(1024), ScalePx(720));
                 titleLabel.Text = BootstrapText.L("正在更新 DSH-Portable", "Updating DSH-Portable");
                 locationLabel.Visible = false;
                 bool dark = options.DarkTheme;
@@ -1459,7 +1476,7 @@ namespace DshPortableBootstrap
                 actionButton.FlatAppearance.BorderColor = dark ? Color.FromArgb(77, 77, 81) : Color.FromArgb(202, 204, 208);
                 actionButton.BackColor = dark ? Color.FromArgb(48, 48, 51) : Color.White;
                 actionButton.ForeColor = ForeColor;
-                Resize += delegate { LayoutUpgrade(); };
+                // Resize is already wired to LayoutWindow().
                 Rectangle? handoff = options.HandoffBounds;
                 if (handoff.HasValue)
                 {
@@ -1472,14 +1489,107 @@ namespace DshPortableBootstrap
                     StartPosition = FormStartPosition.Manual;
                     Bounds = bounds;
                 }
-                LayoutUpgrade();
+                LayoutWindow();
+            }
+            else
+            {
+                LayoutWindow();
             }
             Shown += async delegate
             {
-                if (options.UpgradeExisting) LayoutUpgrade();
+                LayoutWindow();
                 await RunAsync();
             };
             FormClosing += OnFormClosing;
+        }
+
+        private void LayoutWindow()
+        {
+            if (options != null && options.UpgradeExisting) LayoutUpgrade();
+            else LayoutStandalone();
+        }
+
+        internal void LayoutStandalone()
+        {
+            int padX = ScalePx(28);
+            int padTop = ScalePx(22);
+            int padBottom = ScalePx(22);
+            int gapSm = ScalePx(10);
+            int gapMd = ScalePx(16);
+            int minW = ScalePx(560);
+            int minH = ScalePx(260);
+            if (MinimumSize.Width != minW || MinimumSize.Height != minH) MinimumSize = new Size(minW, minH);
+
+            int contentWidth = Math.Max(ScalePx(320), ClientSize.Width - padX * 2);
+            int titleHeight = Math.Max(
+                ScalePx(30),
+                TextRenderer.MeasureText(titleLabel.Text ?? String.Empty, titleLabel.Font, new Size(contentWidth, int.MaxValue), TextFormatFlags.WordBreak).Height + ScalePx(6));
+            int statusMinHeight = failed ? ScalePx(48) : ScalePx(24);
+            int statusHeight = Math.Max(
+                statusMinHeight,
+                TextRenderer.MeasureText(statusLabel.Text ?? String.Empty, statusLabel.Font, new Size(contentWidth, int.MaxValue), TextFormatFlags.WordBreak).Height + ScalePx(8));
+            int locationHeight = Math.Max(
+                ScalePx(22),
+                TextRenderer.MeasureText(locationLabel.Text ?? String.Empty, locationLabel.Font, new Size(contentWidth, int.MaxValue), TextFormatFlags.WordBreak).Height + ScalePx(4));
+            int ringSize = ScalePx(22);
+            int percentHeight = Math.Max(
+                ScalePx(22),
+                TextRenderer.MeasureText("100%  ·  100.0 MB / 100.0 MB", progressPercentLabel.Font).Height + ScalePx(4));
+            int buttonWidth = Math.Max(
+                ScalePx(96),
+                TextRenderer.MeasureText(actionButton.Text ?? String.Empty, actionButton.Font).Width + ScalePx(28));
+            int buttonHeight = Math.Max(
+                ScalePx(34),
+                TextRenderer.MeasureText(actionButton.Text ?? String.Empty, actionButton.Font).Height + ScalePx(14));
+            int linkMaxWidth = Math.Max(ScalePx(180), contentWidth - buttonWidth - gapMd);
+            int linkHeight = Math.Max(
+                ScalePx(24),
+                TextRenderer.MeasureText(offlineLink.Text ?? String.Empty, offlineLink.Font, new Size(linkMaxWidth, int.MaxValue), TextFormatFlags.WordBreak).Height + ScalePx(6));
+
+            int y = padTop;
+            titleLabel.Location = new Point(padX, y);
+            titleLabel.Size = new Size(contentWidth, titleHeight);
+            titleLabel.TextAlign = ContentAlignment.MiddleLeft;
+            y += titleHeight + gapSm;
+
+            statusLabel.Location = new Point(padX, y);
+            statusLabel.Size = new Size(contentWidth, statusHeight);
+            statusLabel.TextAlign = ContentAlignment.TopLeft;
+            y += statusHeight + gapSm;
+
+            locationLabel.Visible = true;
+            locationLabel.Location = new Point(padX, y);
+            locationLabel.Size = new Size(contentWidth, locationHeight);
+            locationLabel.TextAlign = ContentAlignment.TopLeft;
+            y += locationHeight + gapMd;
+
+            if (!failed)
+            {
+                activityRing.Location = new Point((ClientSize.Width - ringSize) / 2, y);
+                activityRing.Size = new Size(ringSize, ringSize);
+                y += ringSize + gapSm;
+
+                progressPercentLabel.Location = new Point(padX, y);
+                progressPercentLabel.Size = new Size(contentWidth, percentHeight);
+                y += percentHeight + gapMd;
+            }
+
+            int footerHeight = Math.Max(buttonHeight, offlineLink.Visible ? linkHeight : 0);
+            int requiredClientHeight = y + footerHeight + padBottom;
+            Rectangle workArea = Screen.FromControl(this).WorkingArea;
+            int maxClientHeight = Math.Max(minH, workArea.Height - ScalePx(96));
+            if (requiredClientHeight > ClientSize.Height && ClientSize.Height < maxClientHeight)
+            {
+                ClientSize = new Size(ClientSize.Width, Math.Min(requiredClientHeight, maxClientHeight));
+            }
+
+            int footerY = Math.Max(y, ClientSize.Height - padBottom - footerHeight);
+            actionButton.Location = new Point(ClientSize.Width - padX - buttonWidth, footerY + (footerHeight - buttonHeight) / 2);
+            actionButton.Size = new Size(buttonWidth, buttonHeight);
+
+            offlineLink.Location = new Point(padX, footerY + (footerHeight - linkHeight) / 2);
+            offlineLink.Size = new Size(linkMaxWidth, linkHeight);
+            offlineLink.TextAlign = ContentAlignment.MiddleLeft;
         }
 
         private void LayoutUpgrade()
@@ -1573,8 +1683,7 @@ namespace DshPortableBootstrap
                 offlineLink.Visible = true;
                 actionButton.Enabled = true;
                 actionButton.Text = BootstrapText.L("关闭", "Close");
-                if (options.UpgradeExisting) LayoutUpgrade();
-                else statusLabel.Size = new Size(ScalePx(464), ScalePx(48));
+                LayoutWindow();
                 ActiveControl = actionButton;
             }
         }
@@ -1583,6 +1692,7 @@ namespace DshPortableBootstrap
         {
             if (InvokeRequired) { BeginInvoke(new Action<string>(SetStatus), text); return; }
             statusLabel.Text = text;
+            LayoutWindow();
         }
 
         private void SetProgress(long current, long total)
@@ -1663,15 +1773,16 @@ namespace DshPortableBootstrap
                 Application.SetCompatibleTextRenderingDefault(false);
                 if (!options.DestinationExplicit && !BootstrapInstaller.IsCompletePortable(options.Destination) && !BootstrapInstaller.HasPendingUpdate(options.Destination))
                 {
-                    using (FolderBrowserDialog dialog = new FolderBrowserDialog())
+                    string pickedFolder;
+                    if (!BootstrapFolderPicker.TryPickFolder(
+                        BootstrapText.L("选择 DSH-Portable 的保存位置", "Choose where to save DSH-Portable"),
+                        Path.GetDirectoryName(Application.ExecutablePath),
+                        out pickedFolder))
                     {
-                        dialog.Description = BootstrapText.L("选择 DSH-Portable 的保存位置", "Choose where to save DSH-Portable");
-                        dialog.ShowNewFolderButton = true;
-                        dialog.SelectedPath = Path.GetDirectoryName(Application.ExecutablePath);
-                        if (dialog.ShowDialog() != DialogResult.OK) return 0;
-                        options.Destination = BootstrapInstaller.ResolveSelectedDestination(dialog.SelectedPath);
-                        options.DestinationExplicit = true;
+                        return 0;
                     }
+                    options.Destination = BootstrapInstaller.ResolveSelectedDestination(pickedFolder);
+                    options.DestinationExplicit = true;
                 }
                 Application.Run(new BootstrapWindow(options));
                 return 0;

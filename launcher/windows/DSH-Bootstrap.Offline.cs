@@ -553,4 +553,168 @@ namespace DshPortableBootstrap
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SetFileAttributesW(string filename, uint attributes);
     }
+
+    internal static class BootstrapFolderPicker
+    {
+        private static readonly Guid ClsidFileOpenDialog = new Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7");
+        private static readonly Guid IidShellItem = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+        private const uint FosPickFolders = 0x00000020;
+        private const uint FosForceFileSystem = 0x00000040;
+        private const uint FosPathMustExist = 0x00000800;
+        private const uint SigdnFileSysPath = 0x80058000;
+        private const int HrCancelled = unchecked((int)0x800704C7);
+
+        [ComImport]
+        [Guid("42f85136-db7e-439c-85f1-e4075d135fc8")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface INativeFileDialog
+        {
+            [PreserveSig] int ShowDialogWindow(IntPtr ownerHandle);
+            int SetFilterSpecs(uint count, IntPtr specs);
+            int SetActiveFilterIndex(uint index);
+            int GetActiveFilterIndex(out uint index);
+            int RegisterEvents(IntPtr events, out uint token);
+            int UnregisterEvents(uint token);
+            int ApplyOptions(uint flags);
+            int ReadOptions(out uint flags);
+            int ApplyDefaultFolder(INativeShellItem item);
+            int ApplyFolder(INativeShellItem item);
+            int ReadFolder(out INativeShellItem item);
+            int ReadSelection(out INativeShellItem item);
+            int ApplyName([MarshalAs(UnmanagedType.LPWStr)] string name);
+            int ReadName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+            int ApplyTitle([MarshalAs(UnmanagedType.LPWStr)] string caption);
+            int ApplyConfirmText([MarshalAs(UnmanagedType.LPWStr)] string label);
+            int ApplyNameCaption([MarshalAs(UnmanagedType.LPWStr)] string label);
+            int ReadResult(out INativeShellItem item);
+            int AppendPlace(INativeShellItem item, int placement);
+            int ApplyDefaultExt([MarshalAs(UnmanagedType.LPWStr)] string ext);
+            int Dismiss(int hr);
+            int ApplyClientId(ref Guid id);
+            int ResetClientData();
+            int ApplyFilter(IntPtr filter);
+        }
+
+        [ComImport]
+        [Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface INativeShellItem
+        {
+            int OpenHandler(IntPtr ctx, ref Guid handlerId, ref Guid targetIid, out IntPtr obj);
+            int ReadParent(out INativeShellItem parent);
+            [PreserveSig] int ReadDisplayName(uint kind, out IntPtr textPtr);
+            int ReadAttributes(uint mask, out uint flags);
+            int CompareItem(INativeShellItem other, uint hint, out int order);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        private static extern int SHCreateItemFromParsingName(
+            [MarshalAs(UnmanagedType.LPWStr)] string path,
+            IntPtr bindCtx,
+            ref Guid iid,
+            out INativeShellItem item);
+
+        internal static bool TryCreateAndConfigureModernDialog(string title, string initialDirectory, out object rawDialog)
+        {
+            rawDialog = null;
+            Type dialogType = Type.GetTypeFromCLSID(ClsidFileOpenDialog);
+            if (dialogType == null) return false;
+            object instance = Activator.CreateInstance(dialogType);
+            INativeFileDialog dialog = instance as INativeFileDialog;
+            if (dialog == null)
+            {
+                if (instance != null && Marshal.IsComObject(instance)) Marshal.ReleaseComObject(instance);
+                return false;
+            }
+            INativeShellItem folderItem = null;
+            try
+            {
+                uint opts;
+                dialog.ReadOptions(out opts);
+                dialog.ApplyOptions(opts | FosPickFolders | FosForceFileSystem | FosPathMustExist);
+                if (!String.IsNullOrWhiteSpace(title)) dialog.ApplyTitle(title);
+                if (!String.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+                {
+                    Guid shellIid = IidShellItem;
+                    if (SHCreateItemFromParsingName(initialDirectory, IntPtr.Zero, ref shellIid, out folderItem) == 0 && folderItem != null)
+                    {
+                        dialog.ApplyFolder(folderItem);
+                    }
+                }
+                rawDialog = dialog;
+                return true;
+            }
+            catch
+            {
+                if (Marshal.IsComObject(dialog)) Marshal.ReleaseComObject(dialog);
+                return false;
+            }
+            finally
+            {
+                if (folderItem != null && Marshal.IsComObject(folderItem)) Marshal.ReleaseComObject(folderItem);
+            }
+        }
+
+        internal static void ReleaseDialog(object rawDialog)
+        {
+            if (rawDialog != null && Marshal.IsComObject(rawDialog)) Marshal.ReleaseComObject(rawDialog);
+        }
+
+        internal static bool TryPickFolder(string title, string initialDirectory, out string selectedPath)
+        {
+            selectedPath = null;
+            object rawDialog;
+            if (TryCreateAndConfigureModernDialog(title, initialDirectory, out rawDialog))
+            {
+                INativeFileDialog dialog = (INativeFileDialog)rawDialog;
+                INativeShellItem resultItem = null;
+                try
+                {
+                    int hr = dialog.ShowDialogWindow(IntPtr.Zero);
+                    if (hr == HrCancelled) return false;
+                    if (hr == 0)
+                    {
+                        dialog.ReadResult(out resultItem);
+                        if (resultItem != null)
+                        {
+                            IntPtr pathPtr = IntPtr.Zero;
+                            try
+                            {
+                                if (resultItem.ReadDisplayName(SigdnFileSysPath, out pathPtr) == 0 && pathPtr != IntPtr.Zero)
+                                {
+                                    selectedPath = Marshal.PtrToStringUni(pathPtr);
+                                    return !String.IsNullOrWhiteSpace(selectedPath);
+                                }
+                            }
+                            finally
+                            {
+                                if (pathPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(pathPtr);
+                            }
+                        }
+                        return false;
+                    }
+                }
+                catch
+                {
+                    // Fall through to legacy FolderBrowserDialog only when modern COM dialog fails unexpectedly.
+                }
+                finally
+                {
+                    if (resultItem != null && Marshal.IsComObject(resultItem)) Marshal.ReleaseComObject(resultItem);
+                    ReleaseDialog(rawDialog);
+                }
+            }
+
+            using (System.Windows.Forms.FolderBrowserDialog fallback = new System.Windows.Forms.FolderBrowserDialog())
+            {
+                fallback.Description = title;
+                fallback.ShowNewFolderButton = true;
+                if (!String.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+                    fallback.SelectedPath = initialDirectory;
+                if (fallback.ShowDialog() != System.Windows.Forms.DialogResult.OK) return false;
+                selectedPath = fallback.SelectedPath;
+                return !String.IsNullOrWhiteSpace(selectedPath);
+            }
+        }
+    }
 }
