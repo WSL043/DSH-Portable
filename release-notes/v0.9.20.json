@@ -1,0 +1,39 @@
+{
+  "version": "0.9.20",
+  "zh": {
+    "summary": "修复 0.2.3-alpha 内核点击设置崩溃与菜单消失、泛化全量 jsDelivr 插件索引源磁盘缓存与多 CDN 故障转移（含已发布旧内核兼容防护）、加固同契约在线/离线保核升级，并优化便携缓存重启与核心热路径性能。",
+    "highlights": [
+      "修复 0.2.3-alpha.3 等新版内核点击「设置」无反应且左下角「更多」按钮消失的问题：构建补丁改为动态提取打包符号并带内联 SVG 兜底，同时在 Windows / macOS / Linux 原生外壳加入运行期模块加载兼容垫片，直接修复已发布的冻结内核（#285）。",
+      "扩展插件市场索引加速与故障转移至所有 cdn.jsdelivr.net 索引源（如 dsh-plugin-catalog/index.json），并在外壳侧提供面向已发布旧内核的严格限定兼容防护层（60s 超时、磁盘缓存 data/cache/market-indexes/ 与 fastly/gcore 多 CDN 回退）（#285）。",
+      "优化便携目录缓存体验：切换「将运行与浏览器缓存保存在便携目录内」后右侧立即提供「立即重启」按钮，系统托盘菜单新增「重启」入口，且后台维护会自动安全回收 C 盘已退役的旧缓存（#285）。",
+      "加固同契约（Contract 4）升级与跨内核数据迁移：Windows 在线整包升级遇到内核在线核验不可用时自动安全回退到本地保核，不再阻断 0.2.2-rc.5 等已选内核原地升级；跨内核导入 zstd 会话压缩不匹配时给出明确的切换内核提示（#284）。",
+      "优化启动与打包核心热路径（包括单调版本比较、镜像规范化、ESM 路径缓存与规则校验），并补充全量历史缺陷属性测试与形式化不变量回归。"
+    ],
+    "upgradeNotes": [
+      "支持从 0.9.19 及更早的 0.9.x 便携版原地更新并保留现有数据、插件与已选内核（保持 Contract 4 兼容）。",
+      "若当前停留在 0.9.15–0.9.17 且已切换至 0.2.2-rc.5 内核，推荐直接下载本版 DSH-Portable-windows-x64.exe 指向原便携目录原地升级，可完整保留内核与数据。"
+    ],
+    "acknowledgements": [
+      "感谢 @a4you2163 持续复现并反馈 0.2.3-alpha 设置崩溃、插件索引源与便携缓存体验问题（#285）。",
+      "感谢 @Ethternet 详细反馈 0.2.2-rc.5 原地升级、旧内核选项补全与数据迁移问题（#284）。"
+    ]
+  },
+  "en": {
+    "summary": "Fixes the 0.2.3-alpha Settings crash and disappearing account menu, extends persistent disk caching and multi-CDN failover to all jsDelivr plugin catalog sources (including a compatibility shield for already-published older cores), hardens same-contract online/offline core-preserving upgrades, and improves portable cache restart UX and hot-path performance.",
+    "highlights": [
+      "Fixes Settings failing to open and the bottom-left More menu disappearing on 0.2.3-alpha.3 cores: the settings patch now extracts the bundled primitives identifier dynamically with an inline SVG fallback, and Windows/macOS/Linux native shells inject a runtime module-loader compatibility shim that immediately fixes already-published alpha cores (#285).",
+      "Generalizes multi-CDN failover (fastly/gcore.jsdelivr.net) and persistent disk caching to all cdn.jsdelivr.net plugin index URLs (including dsh-plugin-catalog/index.json), plus a strictly scoped shell-side compatibility shield for already-published frozen cores (60s timeout, disk cache under data/cache/market-indexes/, and CDN failover without touching model APIs) (#285).",
+      "Improves portable cache usability: toggling 'Keep runtime and browser cache in the portable folder' now reveals an inline 'Restart now' button, the Windows tray menu adds a 'Restart' item, and background maintenance safely reclaims retired C-drive caches (#285).",
+      "Hardens same-contract (Contract 4) upgrades and cross-core imports: Windows online full-package upgrades automatically fall back to local core preservation when online core staging is unavailable, and cross-core .dshdata imports clearly explain zstd vs uncompressed session mismatches (#284).",
+      "Accelerates startup and runtime hot paths and adds comprehensive bug-history property tests and formal invariant regression checks."
+    ],
+    "upgradeNotes": [
+      "Upgrades in place from 0.9.19 and earlier 0.9.x portable installations while preserving user data, plugins, and the selected core (Contract 4 compatible).",
+      "Users currently on 0.9.15–0.9.17 with the 0.2.2-rc.5 core can run this release's DSH-Portable-windows-x64.exe against their existing portable folder to upgrade in place while keeping their core and data."
+    ],
+    "acknowledgements": [
+      "Thanks to @a4you2163 for detailed reports on the 0.2.3-alpha Settings regression, plugin index sources, and portable cache UX (#285).",
+      "Thanks to @Ethternet for detailed feedback on 0.2.2-rc.5 upgrades, legacy settings overlay controls, and cross-core data migration (#284)."
+    ]
+  }
+}
