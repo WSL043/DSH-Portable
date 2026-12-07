@@ -1,5 +1,6 @@
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmodSync, rmSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { registerHooks } from 'node:module'
 import path from 'node:path'
@@ -28,6 +29,105 @@ if (!controlPipe || !controlToken) throw new Error('portable host control channe
 
 const releaseRuntimeLease = runtimeRoot ? await acquireRuntimeLease(runtimeRoot) : async () => {}
 const portableRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+// Compatibility shield for already-published older cores (e.g., 0.2.2-rc.5, 0.2.3-alpha.3) whose frozen
+// desktop-bridge predates market index disk caching, 60s timeouts, and jsDelivr CDN failover.
+// Strictly scoped to GET https://cdn.jsdelivr.net/(gh|npm)/...json when desktop-bridge did not install its own hook.
+const MARKET_DIAGNOSTICS_FLAG = Symbol.for('dsh.portable.marketDiagnosticsInstalled')
+const JSDELIVR_INDEX_PATTERN = /^https:\/\/cdn\.jsdelivr\.net\/(?:gh|npm)\/[^?#]+\.json$/i
+const AWESOME_INDEX_URL = 'https://cdn.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json'
+if (typeof globalThis.fetch === 'function' && !globalThis.fetch.__dshPortableMarketShield) {
+  const nativeFetch = globalThis.fetch
+  const memCache = new Map()
+  const baseRootForCache = process.env.DSH_PORTABLE_BASE_STATE_ROOT || stateRoot || portableRoot
+  const marketCacheDir = path.join(path.resolve(baseRootForCache), 'data', 'cache', 'market-indexes')
+  const FRESH_MS = 30 * 60 * 1000
+  const STALE_MS = 24 * 60 * 60 * 1000
+  const SHIELD_TIMEOUT_MS = 60000
+
+  const cachePathFor = url => path.join(marketCacheDir, `${createHash('sha256').update(url).digest('hex')}.json`)
+  const readCachedIndex = async url => {
+    const filename = cachePathFor(url)
+    try {
+      const info = await stat(filename)
+      if (!info.isFile() || info.size <= 0 || info.size > 32 * 1024 * 1024) { memCache.delete(url); return null }
+      const hit = memCache.get(url)
+      if (hit && hit.mtimeMs === info.mtimeMs && hit.size === info.size) return hit
+      const parsed = JSON.parse(await readFile(filename, 'utf8'))
+      if (parsed?.schemaVersion !== 1 || parsed?.url !== url || !Number.isFinite(Number(parsed?.cachedAt)) || !parsed?.data) return null
+      const text = JSON.stringify(parsed.data)
+      const entry = { cachedAt: Number(parsed.cachedAt), text, mtimeMs: info.mtimeMs, size: info.size }
+      if (memCache.size >= 8) memCache.delete(memCache.keys().next().value)
+      memCache.set(url, entry)
+      return entry
+    } catch {
+      memCache.delete(url)
+      return null
+    }
+  }
+  const writeCachedIndex = async (url, text) => {
+    try {
+      const data = JSON.parse(text)
+      if (!data || typeof data !== 'object') return
+      const filename = cachePathFor(url)
+      const tmp = `${filename}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+      await mkdir(marketCacheDir, { recursive: true })
+      const now = Date.now()
+      await writeFile(tmp, JSON.stringify({ schemaVersion: 1, url, cachedAt: now, data }), 'utf8')
+      await rename(tmp, filename)
+      const info = await stat(filename)
+      if (memCache.size >= 8) memCache.delete(memCache.keys().next().value)
+      memCache.set(url, { cachedAt: now, text, mtimeMs: info.mtimeMs, size: info.size })
+    } catch {}
+  }
+  const fallbackUrlsFor = url => {
+    const suffix = url.slice('https://cdn.jsdelivr.net/'.length)
+    const list = [`https://fastly.jsdelivr.net/${suffix}`, `https://gcore.jsdelivr.net/${suffix}`]
+    if (url === AWESOME_INDEX_URL) {
+      list.push('https://raw.githubusercontent.com/WSL043/DSH-Portable-Updates/market-index/awesome-index.json')
+    }
+    return list
+  }
+  const jsonResponse = text => new Response(text, {
+    status: 200,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+  })
+  const shieldedFetch = async function dshPortableMarketFetch(input, init) {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String(input?.url || '')
+    const method = String(init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase()
+    if (globalThis[MARKET_DIAGNOSTICS_FLAG] === true || method !== 'GET' || !JSDELIVR_INDEX_PATTERN.test(url)) {
+      return Reflect.apply(nativeFetch, this, [input, init])
+    }
+    const cached = await readCachedIndex(url)
+    const now = Date.now()
+    if (cached && now - cached.cachedAt <= FRESH_MS) return jsonResponse(cached.text)
+
+    const routes = [url, ...fallbackUrlsFor(url)]
+    let lastError = null
+    for (const route of routes) {
+      try {
+        const nextInit = { ...(init || {}), signal: AbortSignal.timeout(SHIELD_TIMEOUT_MS) }
+        const res = await Reflect.apply(nativeFetch, this, [route, nextInit])
+        if (res.ok) {
+          const text = await res.text()
+          await writeCachedIndex(url, text)
+          return jsonResponse(text)
+        }
+        if (res.status !== 429 && res.status < 500) return res
+        lastError = new Error(`HTTP ${res.status}`)
+      } catch (error) {
+        const reason = String(error?.message || error)
+        if (/\bredirect\b/i.test(reason)) throw error
+        lastError = error
+      }
+    }
+    if (cached && now - cached.cachedAt <= STALE_MS) return jsonResponse(cached.text)
+    if (cached) return jsonResponse(cached.text)
+    throw lastError || new Error('Market index fetch failed')
+  }
+  shieldedFetch.__dshPortableMarketShield = true
+  globalThis.fetch = shieldedFetch
+}
 
 async function cleanStaleUpdateOperations({ signal } = {}) {
   if (signal?.aborted) return { removed: [], deferred: true, reason: 'cancelled' }

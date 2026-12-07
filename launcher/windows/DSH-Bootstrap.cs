@@ -528,8 +528,22 @@ namespace DshPortableBootstrap
                         if (!offline)
                         {
                             reportStatus(BootstrapText.L("正在为新版便携包验证当前 DSH 内核…", "Verifying the current DSH core for the new Portable package…"));
-                            StageCurrentCore(extracted, Path.Combine(stagingRoot, "core-preparation"), currentComponents.DshVersion, cancellationToken);
-                            stagedComponents = ReadInstalledComponents(extracted);
+                            try
+                            {
+                                StageCurrentCore(extracted, Path.Combine(stagingRoot, "core-preparation"), currentComponents.DshVersion, cancellationToken);
+                                stagedComponents = ReadInstalledComponents(extracted);
+                            }
+                            catch (Exception)
+                            {
+                                if (cancellationToken.IsCancellationRequested
+                                    || !CanPreserveInstalledCoreOffline(currentComponents, stagedComponents.ShellContract, stagedComponents.NodeVersion))
+                                {
+                                    throw;
+                                }
+                                reportStatus(BootstrapText.L("在线核验暂不可用，正在保留当前同契约 DSH 内核…", "Online core staging unavailable; preserving the installed same-contract DSH core…"));
+                                PreserveInstalledCoreOffline(options.Destination, extracted, currentComponents);
+                                stagedComponents = ReadInstalledComponents(extracted);
+                            }
                         }
                         else if (CanPreserveInstalledCoreOffline(currentComponents, stagedComponents.ShellContract, stagedComponents.NodeVersion))
                         {

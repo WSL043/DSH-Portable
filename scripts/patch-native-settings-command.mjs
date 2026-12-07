@@ -117,12 +117,25 @@ export function patchPortableUpdatesIcon(source) {
   const marker = 'dsh-portable-updates-nav-icon-v1'
   const seam = source.match(/\bfunction navIcon\(id\)\s*\{/u)?.[0]
   if (!seam) throw new Error('settings navigation icon seam changed upstream: expected 1 match, found 0')
-  if (!source.includes(marker)) source = replaceRequired(source, seam, `${seam}
+  if (!source.includes(marker)) {
+    const primitivesId = source.match(/\bfunction navIcon\(id\)\s*\{[\s\S]{0,1200}?\b([A-Za-z_$][\w$]*dsh_client_ui_primitives[\w$]*)\./u)?.[1]
+      || '_deepseek_ai_dsh_client_ui_primitives'
+    source = replaceRequired(source, seam, `${seam}
             /* ${marker} */
-            if (id === "portable-updates") return (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconDownloadOutlineRegular ?? _deepseek_ai_dsh_client_ui_primitives.IconDownloadOutline16, {
-                className: SettingsRoot_module_css_default.navIcon,
-                size: 16
-            });`, 'settings navigation icon seam changed upstream')
+            if (id === "portable-updates") {
+                const _dshPrimitives = typeof ${primitivesId} !== "undefined" ? ${primitivesId} : null;
+                const _dshIcon = _dshPrimitives && (_dshPrimitives.IconDownloadOutlineRegular ?? _dshPrimitives.IconDownloadOutline16);
+                return _dshIcon ? (0, react_jsx_runtime.jsx)(_dshIcon, {
+                    className: SettingsRoot_module_css_default.navIcon,
+                    size: 16
+                }) : (0, react_jsx_runtime.jsx)("svg", {
+                    className: SettingsRoot_module_css_default.navIcon,
+                    width: 16, height: 16, viewBox: "0 0 16 16", fill: "none",
+                    stroke: "currentColor", strokeWidth: 1.25, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true,
+                    children: (0, react_jsx_runtime.jsx)("path", { d: "M8 2.5v7.5m0 0l-3-3m3 3l3-3M3 13h10" })
+                });
+            }`, 'settings navigation icon seam changed upstream')
+  }
   const desktopMarker = 'dsh-portable-desktop-nav-icon-v1'
   if (source.includes(desktopMarker)) return source
   return replaceRequired(source, seam, `${seam}

@@ -162,7 +162,9 @@ export async function assertImportedSessionCompatibility(layout, plannedFiles) {
     const backend = await load(BACKEND)
     if (typeof backend.JsonlCompressionSchema !== 'function') throw new Error('Selected runtime has no compression schema.')
     const effective = backend.JsonlCompressionSchema(config.compression)
-    if (!['none', 'zstd'].includes(effective) || effective !== compression) throw new Error('Session artifacts do not match the final backend compression.')
+    if (!['none', 'zstd'].includes(effective) || effective !== compression) {
+      throw new Error(`Session artifacts (${compression}) do not match the final backend compression (${effective}); switch to the matching DSH core before importing.`)
+    }
     return { scope: 'runtime', compression: effective, sessions: artifacts.size, profile: 'web', root }
   } catch (error) {
     throw incompatible(error.message, error)

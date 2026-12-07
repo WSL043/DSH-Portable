@@ -505,9 +505,11 @@ function attachDiagnosticMessage(error, enrichedMessage) {
 
 const MARKET_INDEX_FRESH_TTL_MS = 30 * 60 * 1000
 const MARKET_INDEX_STALE_TTL_MS = 24 * 60 * 60 * 1000
+const MARKET_DIAGNOSTICS_FLAG = Symbol.for('dsh.portable.marketDiagnosticsInstalled')
 const AWESOME_INDEX_PRIMARY_URL = 'https://cdn.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json'
 const AWESOME_INDEX_FALLBACK_URLS = Object.freeze([
   'https://fastly.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json',
+  'https://gcore.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-index.json',
   'https://raw.githubusercontent.com/WSL043/DSH-Portable-Updates/market-index/awesome-index.json',
 ])
 
@@ -618,6 +620,13 @@ function fallbackMarketIndexUrls(url, options = {}) {
     return options.fallbackUrls[normalized]
   }
   if (normalized === AWESOME_INDEX_PRIMARY_URL) return AWESOME_INDEX_FALLBACK_URLS
+  if (normalized.startsWith('https://cdn.jsdelivr.net/')) {
+    const suffix = normalized.slice('https://cdn.jsdelivr.net/'.length)
+    return [
+      `https://fastly.jsdelivr.net/${suffix}`,
+      `https://gcore.jsdelivr.net/${suffix}`,
+    ]
+  }
   return []
 }
 
@@ -757,12 +766,16 @@ export function installOfficialPluginMarketDiagnostics(pluginMarket, logger = nu
     }
   }
   pluginMarket.fetchIndex = wrappedFetchIndex
+  globalThis[MARKET_DIAGNOSTICS_FLAG] = true
   return () => {
     disposed = true
     inFlightForeground.clear()
     inFlightBackground.clear()
     memoryCache.clear()
-    if (pluginMarket.fetchIndex === wrappedFetchIndex) pluginMarket.fetchIndex = originalFetchIndex
+    if (pluginMarket.fetchIndex === wrappedFetchIndex) {
+      pluginMarket.fetchIndex = originalFetchIndex
+      delete globalThis[MARKET_DIAGNOSTICS_FLAG]
+    }
     if (raisedTimeout && config?.fetchTimeoutMs === targetTimeout) {
       try { config.fetchTimeoutMs = defaultTimeout } catch {}
     }

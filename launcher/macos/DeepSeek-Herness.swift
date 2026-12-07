@@ -132,6 +132,28 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private let nativeBridgeScript = """
     (() => {
+      if (!Object.prototype.hasOwnProperty.call(window, '_deepseek_ai_dsh_client_ui_primitives')) {
+        let captured = null;
+        const fallback = Object.freeze({ IconDownloadOutlineRegular: () => null, IconDownloadOutline16: () => null });
+        const wrap = loader => {
+          if (!loader || typeof loader.load !== 'function' || loader.__dshPortableWrapped) return loader;
+          const orig = loader.load;
+          loader.load = function(desc) {
+            if (desc && desc.id === '@deepseek-ai/dsh-client-ui-primitives' && typeof desc.factory === 'function') {
+              const origFactory = desc.factory;
+              desc = Object.assign({}, desc, { factory() { const out = origFactory.apply(this, arguments); if (out && typeof out === 'object') captured = out; return out; } });
+            }
+            return orig.call(this, desc);
+          };
+          loader.__dshPortableWrapped = true;
+          return loader;
+        };
+        if (window.__ModuleLoader__) { wrap(window.__ModuleLoader__); } else {
+          let cur;
+          try { Object.defineProperty(window, '__ModuleLoader__', { configurable: true, get() { return cur; }, set(v) { cur = wrap(v); } }); } catch (_) {}
+        }
+        try { Object.defineProperty(window, '_deepseek_ai_dsh_client_ui_primitives', { configurable: true, get() { return captured || fallback; } }); } catch (_) {}
+      }
       if (window.__DSH_PORTABLE_NATIVE__) return;
       const listeners = new Set();
       Object.defineProperty(window, '__DSH_PORTABLE_NATIVE__', {

@@ -1,6 +1,6 @@
 import path from 'node:path'
-import { cleanUnusedRuntimeCaches } from './runtime-capsule.mjs'
-import { cleanProfileLogs } from './storage-maintenance.mjs'
+import { cleanUnusedRuntimeCaches, portableFolderCacheEnabled } from './runtime-capsule.mjs'
+import { cleanProfileLogs, cleanRetainedStorage } from './storage-maintenance.mjs'
 import { appendStartupTrace } from './startup-trace.mjs'
 
 function resolveBaseStateRoot(root, stateRoot, baseStateRoot, env = process.env) {
@@ -22,6 +22,7 @@ export function scheduleHostMaintenance({ root, runtimeRoot, stateRoot, baseStat
   cleanRuntime = cleanUnusedRuntimeCaches,
   cleanUpdateOperations = async () => ({ removed: [], deferred: false }),
   cleanLogs = options => cleanProfileLogs({ root, runtimeRoot, stateRoot }, options),
+  cleanLegacyCache = options => cleanRetainedStorage({ root, runtimeRoot, stateRoot, baseStateRoot: resolveBaseStateRoot(root, stateRoot, baseStateRoot) }, options),
   record = (component, phase, fields) => appendStartupTrace(trace, component, phase, fields),
 } = {}) {
   let stopped = false
@@ -64,6 +65,18 @@ export function scheduleHostMaintenance({ root, runtimeRoot, stateRoot, baseStat
         const result = await cleanLogs({ signal: controller.signal })
         if (result.removed || result.deferred || result.limited || result.failures?.length) record('plugin-logs', 'maintenance-complete', result)
       } catch (error) { record('plugin-logs', 'maintenance-deferred', { code: error?.code || 'unsupported' }) }
+      if (stopped) return
+      if (portableFolderCacheEnabled(root, resolvedBaseStateRoot)) {
+        try {
+          const result = await cleanLegacyCache({ signal: controller.signal })
+          if (result.legacyRuntimes || result.retiredWebViewCaches) {
+            record('legacy-cache', 'maintenance-complete', {
+              legacyRuntimes: result.legacyRuntimes || 0,
+              retiredWebViewCaches: result.retiredWebViewCaches || 0,
+            })
+          }
+        } catch (error) { record('legacy-cache', 'maintenance-deferred', { code: error?.code || 'unknown' }) }
+      }
     } finally { running = false }
   }
   const first = setTimeout(run, delayMs)

@@ -1474,4 +1474,27 @@ test('official plugin market adapter caches indexes on disk with SWR, offline fa
   const failover = await market.fetchIndex(primaryUrl)
   assert.equal(failover.version, 'fallback-ok')
   assert.deepEqual(requestedUrls.slice(0, 2), [primaryUrl, fallbackUrl])
+
+  // 6. Generic cdn.jsdelivr.net indexes (such as dsh-plugin-catalog/index.json) also fail over to fastly/gcore.
+  const catalogUrl = 'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json'
+  const catalogFastly = 'https://fastly.jsdelivr.net/npm/dsh-plugin-catalog/index.json'
+  const catalogGcore = 'https://gcore.jsdelivr.net/npm/dsh-plugin-catalog/index.json'
+  const catalogTried = []
+  const catalogMarket = {
+    config: { fetchTimeoutMs: 15000, maxBytes: 128 * 1024 * 1024 },
+    async fetchIndex(url) {
+      catalogTried.push(url)
+      if (url === catalogUrl || url === catalogFastly) throw new Error('fetch failed')
+      if (url === catalogGcore) return { format: 1, title: 'catalog', plugins: [] }
+      throw new Error('unexpected url: ' + url)
+    },
+  }
+  const disposeCatalog = installOfficialPluginMarketDiagnostics(catalogMarket, null, { cacheDir: null })
+  try {
+    const res = await catalogMarket.fetchIndex(catalogUrl)
+    assert.equal(res.title, 'catalog')
+    assert.deepEqual(catalogTried, [catalogUrl, catalogFastly, catalogGcore])
+  } finally {
+    disposeCatalog()
+  }
 })

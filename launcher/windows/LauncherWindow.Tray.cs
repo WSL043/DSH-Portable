@@ -275,6 +275,14 @@ namespace DshPortable
             BeginDesktopShutdown();
         }
 
+        private ToolStripMenuItem CreateRestartItem()
+        {
+            return new ToolStripMenuItem(L("重启", "Restart"), null, delegate
+            {
+                RequestDesktopRestart();
+            });
+        }
+
         private ToolStripMenuItem CreateExitItem()
         {
             return new ToolStripMenuItem(L("退出", "Exit"), null, delegate
@@ -380,6 +388,7 @@ namespace DshPortable
                 trayMenu.Items.Add(fresh);
             }
             trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(CreateRestartItem());
             trayMenu.Items.Add(CreateExitItem());
             ApplyTrayTheme();
         }

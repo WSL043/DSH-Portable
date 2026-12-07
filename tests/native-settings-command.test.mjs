@@ -241,6 +241,21 @@ test('Updates uses the shared download icon and preserves other navigation icons
   assert.equal(context.icon('general'), 'existing-icon')
   assert.equal(patchPortableUpdatesIcon(output), output)
   assert.throws(() => patchPortableUpdatesIcon('changed upstream'), /expected 1 match/)
+
+  // 0.2.3-alpha.3 renamed the primitives import to _deepseek_ai_dsh_client_ui_primitives_client.
+  const alpha3Source = 'function navIcon(id) { if (id === "account") return (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconUserOutlineMedium, { size: 16 }); return "existing-icon"; }'
+  const alpha3Out = patchPortableUpdatesIcon(alpha3Source)
+  const alpha3Ctx = { react_jsx_runtime: { jsx: (icon, props) => ({ icon, props }) },
+    _deepseek_ai_dsh_client_ui_primitives_client: { IconDownloadOutlineRegular: 'alpha3-download', IconUserOutlineMedium: 'user' },
+    SettingsRoot_module_css_default: { navIcon: 'nav-icon' } }
+  vm.runInNewContext(`${alpha3Out}; this.icon = navIcon`, alpha3Ctx)
+  assert.equal(alpha3Ctx.icon('portable-updates').icon, 'alpha3-download')
+
+  // Even when no primitives identifier exists at runtime, navIcon must fall back to inline svg instead of throwing ReferenceError.
+  const fallbackCtx = { react_jsx_runtime: { jsx: (icon, props) => ({ icon, props }) },
+    SettingsRoot_module_css_default: { navIcon: 'nav-icon' } }
+  vm.runInNewContext(`${output}; this.icon = navIcon`, fallbackCtx)
+  assert.equal(fallbackCtx.icon('portable-updates').icon, 'svg')
 })
 
 test('Desktop and data adds its own monitor icon without changing existing tabs', () => {

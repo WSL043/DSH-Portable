@@ -247,7 +247,7 @@ export function patchBridgeSourcesToLegacy({ clientSource, indexSource }) {
     .replace(/\s*'data-dsh-portable-field':\s*key,?/gu, '')
     .replace(/\s*'data-dsh-portable-field':\s*'customUpdateMirror',?/gu, '')
   nextClient = nextClient.replace(
-    /\s*booleanRow\('keepCacheInPortableFolder',\s*t\('keepCacheInPortableFolder'\),\s*t\('keepCacheInPortableFolderHint'\)\),/u,
+    /\s*booleanRow\('keepCacheInPortableFolder',\s*t\('keepCacheInPortableFolder'\),\s*t\('keepCacheInPortableFolderHint'\)(?:,[\s\S]*?:\s*null)?\),/u,
     '',
   )
   const mirrorItemPattern = /,\s*h\('div',\s*\{\s*style:\s*styles\.item\s*\},\s*h\('div',\s*\{\s*style:\s*styles\.text\s*\},\s*h\('div',\s*\{\s*style:\s*styles\.label\s*\},\s*t\('customUpdateMirror'\)\)[\s\S]*?t\('saveMirror'\)\)\)\)/u
