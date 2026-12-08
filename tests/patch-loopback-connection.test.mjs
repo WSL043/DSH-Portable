@@ -41,15 +41,15 @@ test('loopback patch rejects a changed or ambiguous seam', async () => {
     /expected 1 match, found 0/,
   )
   assert.throws(
-    () => patchLoopbackConnection(`${source}\n${original}`),
+    () => patchLoopbackConnection(`${source}\n({ ${original} })`),
     /expected 1 match, found 2/,
   )
 })
 
-function runStopNetworkWatch(expression, isLoopback) {
+function runStopNetworkWatch(expression, isLoopback, followsBrowserNetwork = true) {
   return vm.runInNewContext(`
     const calls = []
-    const controller = {}
+    const controller = { followsBrowserNetwork: ${followsBrowserNetwork} }
     const handle = { isLoopback: ${String(isLoopback)} }
     const watchBrowserNetwork = () => {
       calls.push('watch')
@@ -74,6 +74,17 @@ test('the replacement skips network watching only for loopback and keeps cleanup
     calls: ['watch', 'cleanup'],
     stopType: 'function',
   })
+})
+
+test('the official recovery option still controls browser network watching outside loopback', () => {
+  const currentWatch = 'controller.followsBrowserNetwork?watchBrowserNetwork(controller):()=>{}'
+  const source = `({ stopNetworkWatch:${currentWatch} })`
+  const patched = patchLoopbackConnection(source)
+  const expression = patched.slice(patched.indexOf(':') + 1, -2)
+  assert.equal(patchLoopbackConnection(patched), patched)
+  assert.deepEqual(JSON.parse(runStopNetworkWatch(expression, true)), { calls: [], stopType: 'function' })
+  assert.deepEqual(JSON.parse(runStopNetworkWatch(expression, false, false)), { calls: [], stopType: 'function' })
+  assert.deepEqual(JSON.parse(runStopNetworkWatch(expression, false)), { calls: ['watch', 'cleanup'], stopType: 'function' })
 })
 
 test('the command patches a core that splits the client into browser and node files', async t => {

@@ -3,14 +3,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const MARKER = 'dsh-portable-loopback-connection-v1'
-const ORIGINAL = /\bstopNetworkWatch:\s*watchBrowserNetwork\(controller\)/gu
-const REPLACEMENT = `stopNetworkWatch: handle.isLoopback ? () => {} : watchBrowserNetwork(controller) /* ${MARKER} */`
+const ORIGINAL = /\bstopNetworkWatch:\s*(watchBrowserNetwork\(controller\)|controller\.followsBrowserNetwork\s*\?\s*watchBrowserNetwork\(controller\)\s*:\s*\(\)\s*=>\s*\{\s*\})(?=\s*[,}])/gu
 
 export function patchLoopbackConnection(source) {
   if (source.includes(MARKER)) return source
   const matches = [...source.matchAll(ORIGINAL)].length
   if (matches !== 1) throw new Error(`Loopback connection seam changed: expected 1 match, found ${matches}`)
-  return source.replace(ORIGINAL, REPLACEMENT)
+  // Preserve the upstream followBrowserNetwork policy for non-local connections.
+  return source.replace(ORIGINAL, (_, watch) =>
+    `stopNetworkWatch: handle.isLoopback ? () => {} : ${watch} /* ${MARKER} */`)
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
