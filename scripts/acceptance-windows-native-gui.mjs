@@ -1120,6 +1120,36 @@ export async function runAcceptance(options = {}) {
     })()`)
     assert.equal(keepCacheSave.settingsStatus, 200, 'POST /dsh-portable/settings must return 200 for keepCacheInPortableFolder')
 
+    // Preserve the cold-start trace before the settings button actually restarts the host.
+    const firstTraceLines = (await readFile(path.join(paths.primaryRoot, 'data', 'logs', 'startup-latest.jsonl'), 'utf8'))
+      .trim().split(/\r?\n/u).map(line => JSON.parse(line))
+    const gui06FirstTelemetry = validateStartupTelemetryEvents(firstTraceLines)
+
+    // A fresh harness launch must not stand in for the modern settings button.
+    const restartSelector = '[data-dsh-portable-action="restart-for-cache"]'
+    await waitForPortableSettingsLoaded(activeSession.client, restartSelector)
+    const readPrimaryPid = async () => Number(await readFile(path.join(paths.primaryRoot, 'data/runtime/desktop-host.pid'), 'utf8'))
+    const originalPid = await readPrimaryPid()
+    assert.ok(originalPid > 0, 'modern settings restart requires a running native host')
+    await evaluate(activeSession.client, `(() => {
+      const button = document.querySelector(${JSON.stringify(restartSelector)});
+      if (!button?.getClientRects().length || button.disabled) throw Error('modern Restart now is not clickable');
+      setTimeout(() => button.click(), 0);
+    })()`)
+    activeSession.client.close()
+    const relaunchedPage = await waitForPage(activeSession.debugPort, activeSession.page.id, 45000)
+    const relaunchedClient = new CdpClient(relaunchedPage.webSocketDebuggerUrl)
+    activeSession.client = relaunchedClient
+    await relaunchedClient.open()
+    await relaunchedClient.send('Runtime.enable')
+    await waitForNativeWorkspace(relaunchedClient)
+    const restartedPid = await waitForFileValue(readPrimaryPid, pid => pid > 0 && pid !== originalPid,
+      'a new native process after clicking modern Restart now')
+    assert.throws(() => process.kill(originalPid, 0), { code: 'ESRCH' })
+    const restartWindowChecks = await inspectHiddenWindow(restartedPid, paths.sandboxRoot)
+
+    assert.equal((await readSettingsJson(paths.primaryRoot)).keepCacheInPortableFolder, true)
+
     await openSettingsSection(activeSession.client, 'portable-updates')
     await waitForPortableSettingsLoaded(activeSession.client, 'input[data-dsh-portable-field="customUpdateMirror"]')
     const doubleRenderUpdates = await evaluate(activeSession.client, `({
@@ -1201,12 +1231,6 @@ export async function runAcceptance(options = {}) {
     await stopPortableSandbox(paths.primaryRoot, activeSession.env)
     activeSession = null
 
-    // Capture GUI-06 startup trace from the completed primary launch before restart overwrites startup-latest.jsonl,
-    // and we will also verify the restarted startup-latest.jsonl!
-    const firstTraceLines = (await readFile(path.join(paths.primaryRoot, 'data', 'logs', 'startup-latest.jsonl'), 'utf8'))
-      .trim().split(/\r?\n/u).map(line => JSON.parse(line))
-    const gui06FirstTelemetry = validateStartupTelemetryEvents(firstTraceLines)
-
     // Restart DeepSeek-Herness.exe in a fresh hidden WebView2 CDP session (without DSH_PORTABLE_DATA_ROOT so launcher-settings.json drives portable cache).
     activeSession = await launchHiddenNativeSession(paths.primaryRoot, { sandboxRoot: paths.sandboxRoot, tempDir: paths.tempDir })
     await openSettingsSection(activeSession.client, 'portable')
@@ -1236,6 +1260,7 @@ export async function runAcceptance(options = {}) {
 
     report.cases.GUI02 = {
       passed: true,
+      modernRestart: { originalPid, restartedPid, windowChecks: restartWindowChecks },
       restartedToggleText: gui02PortableUi.toggleText,
       restartedMirrorValue: gui02MirrorUi,
       settings: await readSettingsJson(paths.primaryRoot),

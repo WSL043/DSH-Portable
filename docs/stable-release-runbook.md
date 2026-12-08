@@ -102,6 +102,8 @@ gh workflow run sync-core.yml --repo WSL043/DSH-Portable-Updates --ref main -f r
 
 ## 4. 本机验收复用与恢复
 
+发布前用报告中的旧版、配置和操作入口复现仍相关的 Issue。桌面桥随内核交付：若修复触及设置、更新或重启，至少分别用默认内核和实际发布的可选内核验证新版与兼容界面，不能用模拟旧桥接或手动重启代替。以缓存为例，实际点击设置中的重启按钮，核对旧进程退出、新进程启动、设置持久化及写入目录；有运行任务时单独验证拒绝且任务不中断。目录位置、文件内容和清理状态分别记录，空目录不等于缓存仍在占空间。
+
 同版本、同摘要的隔离包复用原解压目录和已打开的 owned Native；本机短 UI 检查可从已验证私有 worker 的正常 Node 进程导入 `scripts/lib/local-native-acceptance.mjs`。该模块复用的 Node helpers 需要真实 `process` 等运行时全局；不要直接在 `process` 不可用的受限 REPL 中 import。REPL 仅派发正常 worker 并读取 checkpoint，不能因此重建另一套 FFI/进程控制。该入口只附着已有 page，不创建/切换桌面，不启动、结束进程或解压包，也不发送系统键鼠输入。
 
 先用实际 OS 探针确认私有 worker 与目标 Native 在同一个命名 `DSH-*` desktop、输入桌面仍为 `Default`，worker 使用 `CREATE_NO_WINDOW|CREATE_UNICODE_ENVIRONMENT`。`identity` 固定 canonical `root`、Native `pid`、真实 `startedAt`、`hostSha256`、已核原始包的 `artifactSha256`、`desktop`、`inputDesktop`、owned page 的无查询参数 `origin` 和 `user`；每次 `verifyOwner()` 返回这组实时字段，另带 `workerDesktop`、`hostDesktop` 和数值 `creationFlags`（`0x08000400`）。探针还须核对实际进程路径及 CDP 连接属于该 Native 的进程树。包摘要复用已核原始 ZIP/签名验收记录，每步核对 fixture 引用和宿主身份，不重新读取整个 ZIP；旧 proof JSON 和 checkpoint 都不能代替实时授权，日常便携包不得作为 fixture。

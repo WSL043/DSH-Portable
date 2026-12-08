@@ -69,10 +69,13 @@ export function scheduleHostMaintenance({ root, runtimeRoot, stateRoot, baseStat
       if (portableFolderCacheEnabled(root, resolvedBaseStateRoot)) {
         try {
           const result = await cleanLegacyCache({ signal: controller.signal })
-          if (result.legacyRuntimes || result.retiredWebViewCaches) {
-            record('legacy-cache', 'maintenance-complete', {
-              legacyRuntimes: result.legacyRuntimes || 0,
-              retiredWebViewCaches: result.retiredWebViewCaches || 0,
+          if (result.runtimes || result.webviews || !result.complete) {
+            record('legacy-cache', result.complete ? 'maintenance-complete' : 'maintenance-deferred', {
+              runtimes: result.runtimes,
+              webviews: result.webviews,
+              deferred: result.deferred,
+              limited: result.limited,
+              failures: result.failures,
             })
           }
         } catch (error) { record('legacy-cache', 'maintenance-deferred', { code: error?.code || 'unknown' }) }

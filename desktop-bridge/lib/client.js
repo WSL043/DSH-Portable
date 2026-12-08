@@ -2102,7 +2102,8 @@ window.__ModuleLoader__.load({
             nativeHostTransport()?.capabilities.restartHost === true && cacheRestartNeeded
               ? h(primitives.Button, {
                 size: 'sm', variant: 'outline', disabled: Boolean(busy),
-                onClick: () => requestHostRestart().catch(error => setStatus('portable', format(t('failed'), error?.message || error))),
+                'data-dsh-portable-action': 'restart-for-cache',
+                onClick: () => restartPortableHost().catch(error => setStatus('portable', format(t('failed'), error?.message || error))),
               }, t('restartNow'))
               : null),
         h('div', { style: styles.item },

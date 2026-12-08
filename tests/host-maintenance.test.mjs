@@ -1,7 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { scheduleHostMaintenance } from '../launcher/host-maintenance.mjs'
+
+test('background cache cleanup reports actual removals and deferrals', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-retired-cache-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await writeFile(path.join(root, 'portable-cache.flag'), '1\n')
+  let report
+  const recorded = new Promise(resolve => { report = resolve })
+  const stop = scheduleHostMaintenance({ root }, {
+    delayMs: 1,
+    cleanRuntime: async () => ({ retained: [], removed: [] }),
+    cleanLogs: async () => ({ removed: 0 }),
+    cleanLegacyCache: async () => ({
+      complete: false, runtimes: 1, webviews: 2, deferred: 1, limited: false, failures: [],
+    }),
+    record(component, phase, fields) { if (component === 'legacy-cache') report({ phase, fields }) },
+  })
+  try {
+    assert.deepEqual(await Promise.race([recorded, delay(1000)]), {
+      phase: 'maintenance-deferred',
+      fields: { runtimes: 1, webviews: 2, deferred: 1, limited: false, failures: [] },
+    })
+  } finally { stop() }
+})
 
 test('stopped host cancels deferred maintenance without touching caches', async () => {
   let calls = 0

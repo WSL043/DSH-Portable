@@ -1,13 +1,32 @@
 import { readLauncherSource } from './helpers/launcher-source.mjs'
 import { readNativeWorkflow } from './helpers/read-native-workflow.mjs'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const sourceUrl = new URL('../desktop-bridge/lib/client.js', import.meta.url)
+
+test('the shipped desktop bridge does not refer to undefined names in its event handlers', () => {
+  // These are injected DSH globals, so full type-checking needs an upstream host type model.
+  // The already installed compiler can still check lexical names, including callbacks that CI never clicks.
+  const compiler = fileURLToPath(new URL('../app/node_modules/typescript/bin/tsc', import.meta.url))
+  const source = fileURLToPath(sourceUrl)
+  const result = spawnSync(process.execPath, [compiler, '--allowJs', '--checkJs', '--noEmit',
+    '--skipLibCheck', '--pretty', 'false', '--target', 'es2022', '--moduleDetection', 'force', source], {
+    encoding: 'utf8', windowsHide: true, timeout: 20000,
+  })
+  assert.ifError(result.error)
+  assert.ok([0, 1, 2].includes(result.status) && !result.stderr, result.stderr || 'TypeScript did not run')
+  const diagnostics = result.stdout.split(/\r?\n/u)
+  assert.ok(result.status === 0 || diagnostics.some(line => /client\.js\(\d+,\d+\): error TS/u.test(line)),
+    result.stdout || 'TypeScript did not report source diagnostics')
+  assert.deepEqual(diagnostics.filter(line => /error TS(?:2304|2552):/u.test(line)), [])
+})
 
 async function loadBridgeClient(options = {}) {
   // Inspect private request state without adding a shipped plugin API.
