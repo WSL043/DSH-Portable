@@ -4,8 +4,8 @@ on:
   repository_dispatch:
     types: [dependency-released]
   schedule:
-    # GitHub cannot subscribe to release events from repositories we do not
-    # control. Polling only opens a verified intake PR; it never publishes.
+    # Observe new core releases and propose compatible default-plugin updates.
+    # The independent core channel handles qualification and delivery.
     - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
@@ -80,9 +80,17 @@ jobs:
       - id: upstream
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        # Stable dependency intake follows npm latest. Candidate releases use
-        # official-preview-watch.yml and must pass the candidate gate first.
-        run: node scripts/update-upstream.mjs --latest
+        # A new npm tag is not a review of the core bundled in the Portable installer.
+        run: node scripts/update-upstream.mjs --latest --inspect
+      - name: Report a new core without changing the reviewed installer
+        if: steps.upstream.outputs.changed == 'true'
+        env:
+          DSH_VERSION: ${{ steps.upstream.outputs.version }}
+          DSH_COMMIT: ${{ steps.upstream.outputs.commit }}
+        run: |
+          printf '%s\n' '### New official DSH core observed' \
+            '' "- npm latest: \`${DSH_VERSION}\` at \`${DSH_COMMIT}\`" \
+            'The independent core channel qualifies updates. The core bundled in the Portable installer is unchanged.' >> "$GITHUB_STEP_SUMMARY"
       - name: Inspect default plugin releases without replacing reviewed pins
         run: node scripts/check-default-plugin-upstream.mjs --output default-plugin-intake.json
       - name: Retain default plugin intake evidence
@@ -105,7 +113,7 @@ jobs:
         run: node scripts/check-market-upstream.mjs
       - id: proposal
         name: Skip an identical dependency proposal awaiting review
-        if: steps.upstream.outputs.changed == 'true' || steps.plugins.outputs.changed == 'true'
+        if: steps.plugins.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -175,8 +183,6 @@ jobs:
         if: steps.proposal.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          DSH_VERSION: ${{ steps.upstream.outputs.version }}
-          DSH_CHANGED: ${{ steps.upstream.outputs.changed }}
           PLUGINS: ${{ steps.plugins.outputs.plugins }}
           PLUGINS_WAITING: ${{ steps.plugins.outputs.waiting }}
         run: |
@@ -192,7 +198,7 @@ jobs:
           cat > "$BODY" <<EOF
           Keeps the packaged dependency closure current without coupling it to a DSH-Portable feature release.
 
-          - DeepSeek Harness: ${DSH_VERSION} (changed: ${DSH_CHANGED})
+          - Bundled DeepSeek Harness: unchanged
           - Default plugins: ${PLUGINS}${PLUGINS_WAITING:+ (waiting for a compatible release: ${PLUGINS_WAITING})}
 
           Manual review and merge are required by a human after the full Windows, macOS, and Linux product gate succeeds. This workflow never merges or publishes automatically.

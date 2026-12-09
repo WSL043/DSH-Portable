@@ -11,6 +11,7 @@ import { upstreamRequestHeaders } from './upstream-request-headers.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tag = process.argv.includes('--latest') ? 'latest' : 'next'
+const inspectOnly = process.argv.includes('--inspect')
 
 async function json(url) {
   const requestHeaders = upstreamRequestHeaders(url)
@@ -80,7 +81,7 @@ const state = evaluateUpstream({
   rejectedCandidates: rejected.candidates,
 })
 const { changed, version } = state
-if (changed) {
+if (changed && !inspectOnly) {
   const sourceMetadata = await readOfficialSourceMetadata(state.commit, { json, text })
   const noticesResponse = await fetch(
     `https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/${state.commit}/THIRD_PARTY_NOTICES.md`,
