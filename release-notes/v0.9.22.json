@@ -1,0 +1,31 @@
+{
+  "version": "0.9.22",
+  "zh": {
+    "summary": "完善便携缓存开关后的重启与对称清理机制，修复 Linux 桌面宿主的新版认证恢复、目录选择与外链打开，并支持官方 DSH 0.3.0-alpha.1 的源码家族。",
+    "highlights": [
+      "修复新版设置页切换便携缓存后「立即重启」按钮无反应的问题，并在开启/关闭便携缓存后对称清理不再使用的系统或便携旧缓存及空目录，同时将 pnpm 缓存与状态隔离到便携数据目录（#285）。",
+      "修复 Linux 桌面宿主无法识别 DSH 0.2.3+ / 0.3.0-alpha.1 新版认证页导致的重连卡住问题，改为异步文件夹选择器以避免 GTK3/KDE 主线程阻塞，补齐外部链接调用系统浏览器打开，并修复并发启动时的本地地址轮询竞态（#286）。",
+      "上游源码元数据识别支持官方 DSH 0.3.0-alpha.1 新增的 vendor/im 包家族；依赖同步不再改动默认随附内核。"
+    ],
+    "upgradeNotes": [
+      "Portable 与官方 DSH 内核继续独立更新；从旧版更新到 0.9.22 会保留当前数据与已选内核，官方 0.3.0-alpha.1 可直接在应用内「更新 → 内核版本」中切换。"
+    ],
+    "acknowledgements": [
+      "感谢 @a4you2163 持续测试并反馈便携缓存切换、重启和缓存清理问题（#285）；感谢 @Diffused7245 报告 Linux 桌面宿主登录页恢复、文件选择器和外链问题（#286）。"
+    ]
+  },
+  "en": {
+    "summary": "Improves portable cache restart and symmetric cleanup, fixes Linux desktop host auth recovery, async folder picking, and external links, and adds upstream source metadata support for DSH 0.3.0-alpha.1.",
+    "highlights": [
+      "Fixes the modern Settings Restart now button after toggling portable cache, symmetrically cleans retired system/portable caches and empty directories when switching ON or OFF, and isolates pnpm cache/state inside the portable data root (#285).",
+      "Recognizes the modern DSH 0.2.3+ / 0.3.0-alpha.1 HTML authentication page in the Linux desktop host for one-click workspace recovery, switches folder pickers to async dialogs to prevent GTK3/KDE main-thread deadlocks, opens external HTTP(S) links in the system browser, and fixes a concurrent-launch startup URL polling race (#286).",
+      "Adds upstream source metadata support for DSH 0.3.0-alpha.1's vendor/im package family and keeps dependency intake from changing the bundled core."
+    ],
+    "upgradeNotes": [
+      "Portable and the official DSH core continue to update independently. Upgrading to 0.9.22 preserves your data and selected core; official 0.3.0-alpha.1 is available separately under Settings → Updates."
+    ],
+    "acknowledgements": [
+      "Thanks to @a4you2163 for testing and reporting portable cache switching, restart, and cleanup issues (#285), and to @Diffused7245 for reporting Linux desktop host auth recovery, file picker, and external link issues (#286)."
+    ]
+  }
+}
