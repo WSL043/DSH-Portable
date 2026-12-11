@@ -96,3 +96,19 @@ test('an inspection retry neither grants ownership nor extends the startup deadl
   await assert.rejects(expired.wait({ pid: 123, port: 3080 }, 1000), /Could not inspect process/)
   assert.equal(expired.identities, 1)
 })
+
+test('waiting on a starting prior host refreshes state.url once process.json commits it', async () => {
+  let now = 0
+  const wait = vm.runInNewContext(`(${waitSource})`, {
+    Date: { now: () => now },
+    setTimeout: (callback, delay) => { now += delay; callback() },
+    layout: { platform: 'linux' },
+    processExists: () => true,
+    ownedState: () => true,
+    officialWorkspaceUrl: () => null,
+    tailSince: () => '',
+    readProcessState: () => now >= 100 ? { pid: 123, port: 3080, url: 'http://127.0.0.1:3080/?token=committed' } : { pid: 123, port: 3080 },
+    httpReady: async () => true,
+  })
+  assert.equal(await wait({ pid: 123, port: 3080 }, 1000), 'http://127.0.0.1:3080/?token=committed')
+})

@@ -73,11 +73,15 @@ test('Linux shell is a native Tauri window over the official local DSH server', 
   assert.match(source, /same_origin/)
   assert.match(source, /DSH_PORTABLE_TEST_AUTH_RECOVERY/)
   assert.match(source, /DSH_AUTH_RECOVERY_TEST_PASSED/)
-  assert.match(authRecovery, /body\.textContent\.trim\(\) !== AUTH_REQUIRED_TEXT/)
+  assert.match(authRecovery, /body\.textContent\.trim\(\) === AUTH_REQUIRED_TEXT/)
+  assert.match(authRecovery, /getElementById\('auth-card'\)/)
   assert.match(authRecovery, /重新连接工作台.*Reconnect workspace/s)
   assert.match(authRecovery, /schemaVersion: 1, type: RECONNECT_TYPE/)
   assert.match(authRecovery, /button\.disabled = true/)
   assert.doesNotMatch(authRecovery, /setInterval/)
+  assert.match(source, /async fn portable_host_message\(/)
+  assert.match(source, /AsyncFileDialog::new\(\)/)
+  assert.doesNotMatch(source, /\bFileDialog::new\(\)/)
   assert.match(source, /dsh-portable\/pick-directory/)
   assert.match(source, /dsh-portable\/pick-data-export/)
   assert.match(source, /dsh-portable\/pick-data-import/)
@@ -117,7 +121,10 @@ test('Linux shell is a native Tauri window over the official local DSH server', 
   assert.match(source, /direct_mode[\s\S]+env::var_os\("APPDIR"\)\.is_some\(\)[\s\S]+resolve_layout\(None\)/)
   assert.match(source, /fn copy_symlink[\s\S]+read_link[\s\S]+unix::fs::symlink/)
   assert.match(source, /file_type\.is_symlink\(\)[\s\S]+copy_symlink/)
-  assert.doesNotMatch(source, /xdg-open|gio\s+open|Command::new\("(?:firefox|chromium|google-chrome)"/i)
+  assert.doesNotMatch(source, /Command::new\("(?:firefox|chromium|google-chrome)"/i)
+  assert.match(source, /\.on_navigation\(/)
+  assert.match(source, /\.on_new_window\(/)
+  assert.match(source, /fn open_external_url\(url: &Url\)[\s\S]+is_loopback_host/)
   assert.match(config, /"productName"\s*:\s*"DeepSeek-Herness"/)
   assert.match(config, /"targets"\s*:\s*\[\s*"appimage"/)
   assert.match(build, /DSH-Portable-linux-\$ARCH\.tar\.gz/)
@@ -368,4 +375,79 @@ test('pinned Node downloads resume interrupted HTTP transfers and restart when R
       assert.deepEqual((await readdir(fixture)).filter(name => name.includes('.part.')), [])
     })
   }
+})
+
+test('Linux auth-recovery handles both legacy text 401 and modern Connect-to-Host HTML 401 without touching workspace pages', async () => {
+  const vm = await import('node:vm')
+  const script = await read('launcher/linux/auth-recovery.js')
+  const runScenario = async ({ bodyText = '', hasRoot = false, hasAuthCard = false, hasTokenForm = false, hasPairing = false }) => {
+    const invoked = []
+    let domContentLoaded = null
+    let replaced = null
+    const makeElement = (tag) => {
+      const listeners = new Map()
+      return {
+        tag,
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        type: '',
+        children: [],
+        attributes: new Map(),
+        append(...items) { this.children.push(...items) },
+        setAttribute(k, v) { this.attributes.set(k, v) },
+        addEventListener(name, fn) { listeners.set(name, fn) },
+        click() { listeners.get('click')?.() },
+      }
+    }
+    const body = {
+      textContent: bodyText,
+      hasAttribute: () => false,
+      toggleAttribute: () => {},
+      replaceChildren(...items) { replaced = items },
+    }
+    const context = vm.createContext({
+      document: {
+        body,
+        createElement: makeElement,
+        querySelector: (selector) => {
+          if (selector === '#root') return hasRoot ? {} : null
+          if (selector === 'dsh-device-pairing') return hasPairing ? {} : null
+          return null
+        },
+        getElementById: (id) => {
+          if (id === 'auth-card') return hasAuthCard ? {} : null
+          if (id === 'token-form') return hasTokenForm ? {} : null
+          return null
+        },
+        addEventListener: (event, fn) => { if (event === 'DOMContentLoaded') domContentLoaded = fn },
+      },
+      __TAURI__: { core: { invoke: async (cmd, payload) => { invoked.push({ cmd, payload }) } } },
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      queueMicrotask,
+      Promise,
+    })
+    context.globalThis = context
+    vm.runInContext(script, context)
+    domContentLoaded?.()
+    const button = replaced?.[1]?.children?.find(el => el.tag === 'button') ?? null
+    if (button) button.click()
+    await new Promise(resolve => setImmediate(resolve))
+    return { recovered: Boolean(replaced), invoked: JSON.parse(JSON.stringify(invoked)) }
+  }
+
+  const legacy = await runScenario({ bodyText: 'dsh web authentication required; reopen the URL printed by dsh web.' })
+  assert.equal(legacy.recovered, true)
+  assert.deepEqual(legacy.invoked, [{ cmd: 'portable_host_message', payload: { message: { schemaVersion: 1, type: 'dsh-portable/reconnect-workspace' } } }])
+
+  const modernToken = await runScenario({ bodyText: 'Connect to this Host', hasAuthCard: true, hasTokenForm: true })
+  assert.equal(modernToken.recovered, true)
+  assert.deepEqual(modernToken.invoked, [{ cmd: 'portable_host_message', payload: { message: { schemaVersion: 1, type: 'dsh-portable/reconnect-workspace' } } }])
+
+  const modernPair = await runScenario({ bodyText: '连接到此 Host', hasAuthCard: true, hasPairing: true })
+  assert.equal(modernPair.recovered, true)
+
+  const workspace = await runScenario({ bodyText: 'DeepSeek Harness', hasRoot: true, hasAuthCard: true, hasTokenForm: true })
+  assert.equal(workspace.recovered, false)
+  assert.deepEqual(workspace.invoked, [])
 })

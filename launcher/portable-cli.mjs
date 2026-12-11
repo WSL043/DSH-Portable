@@ -243,6 +243,12 @@ async function waitForHost(state, timeoutMs = 60000, launchOutput = null, onPhas
     const loggedUrl = launchOutput
       ? officialWorkspaceUrl(tailSince(launchOutput.filename, launchOutput.offset, 16000), state.port)
       : null
+    if (!loggedUrl && !state.url && typeof readProcessState === 'function') {
+      const refreshed = readProcessState()
+      if (refreshed && Number(refreshed.pid) === Number(state.pid) && Number(refreshed.port) === Number(state.port) && refreshed.url) {
+        state.url = refreshed.url
+      }
+    }
     const url = loggedUrl || state.url || null
     if (!urlReported && (loggedUrl || state.url)) {
       urlReported = true

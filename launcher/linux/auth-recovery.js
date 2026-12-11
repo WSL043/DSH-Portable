@@ -48,8 +48,18 @@
     }
   }
 
+  function isAuthRequiredPage() {
+    if (!document.body) return false;
+    if (document.body.textContent.trim() === AUTH_REQUIRED_TEXT) return true;
+    if (document.querySelector('#root')) return false;
+    return Boolean(
+      document.getElementById('auth-card')
+      && (document.getElementById('token-form') || document.querySelector('dsh-device-pairing')),
+    );
+  }
+
   function showRecoveryScreen() {
-    if (recoveryUi || !document.body || document.body.textContent.trim() !== AUTH_REQUIRED_TEXT) {
+    if (recoveryUi || !document.body || !isAuthRequiredPage()) {
       return;
     }
 

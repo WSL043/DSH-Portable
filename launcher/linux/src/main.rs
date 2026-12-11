@@ -1,4 +1,4 @@
-use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+use rfd::{AsyncFileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +20,7 @@ use std::{
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    webview::NewWindowResponse,
     Manager, Url, WebviewUrl, WebviewWindowBuilder,
 };
 
@@ -690,6 +691,41 @@ fn http_loopback_url(url: &Url) -> bool {
         && url.port().is_some()
 }
 
+fn is_internal_webview_url(url: &Url) -> bool {
+    url.as_str() == "about:blank"
+        || url.scheme() == "tauri"
+        || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+        || trusted_loopback_url(url)
+}
+
+fn open_external_url(url: &Url) {
+    let is_loopback_host = matches!(
+        url.host_str(),
+        Some("127.0.0.1") | Some("localhost") | Some("::1") | Some("[::1]")
+    );
+    if !matches!(url.scheme(), "http" | "https") || is_loopback_host {
+        return;
+    }
+    let href = url.as_str().to_owned();
+    thread::spawn(move || {
+        let opened = Command::new("gio")
+            .args(["open", "--", &href])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok();
+        if !opened {
+            let _ = Command::new("xdg-open")
+                .arg(&href)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
+    });
+}
+
 fn same_origin(left: &Url, right: &Url) -> bool {
     left.scheme() == right.scheme()
         && left.host_str() == right.host_str()
@@ -978,7 +1014,7 @@ fn thread_id() -> String {
 }
 
 #[tauri::command]
-fn portable_host_message(
+async fn portable_host_message(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     message: Value,
@@ -1057,14 +1093,15 @@ fn portable_host_message(
         "dsh-portable/pick-directory" => {
             let id = request_id(&message, "workspace-").ok_or("invalid request id")?;
             let mut result = bridge_result("dsh-portable/pick-directory-result", id);
-            match FileDialog::new()
+            match AsyncFileDialog::new()
                 .set_directory(layout.state_root.join("workspace"))
                 .pick_folder()
+                .await
             {
-                Some(path) => {
+                Some(handle) => {
                     result.insert(
                         "path".to_owned(),
-                        Value::String(path.to_string_lossy().into_owned()),
+                        Value::String(handle.path().to_string_lossy().into_owned()),
                     );
                 }
                 None => {
@@ -1089,7 +1126,7 @@ fn portable_host_message(
             };
             let extension = if support { "json" } else { "dshdata" };
             let mut result = bridge_result("dsh-portable/pick-data-export-result", id);
-            match FileDialog::new()
+            match AsyncFileDialog::new()
                 .add_filter(
                     if support {
                         "JSON support report"
@@ -1100,11 +1137,12 @@ fn portable_host_message(
                 )
                 .set_file_name(format!("{prefix}.{extension}"))
                 .save_file()
+                .await
             {
-                Some(path) => {
+                Some(handle) => {
                     result.insert(
                         "path".to_owned(),
-                        Value::String(path.to_string_lossy().into_owned()),
+                        Value::String(handle.path().to_string_lossy().into_owned()),
                     );
                 }
                 None => {
@@ -1116,14 +1154,15 @@ fn portable_host_message(
         "dsh-portable/pick-data-import" => {
             let id = request_id(&message, "data-import-").ok_or("invalid request id")?;
             let mut result = bridge_result("dsh-portable/pick-data-import-result", id);
-            match FileDialog::new()
+            match AsyncFileDialog::new()
                 .add_filter("DSH-Portable data package", &["dshdata"])
                 .pick_file()
+                .await
             {
-                Some(path) => {
+                Some(handle) => {
                     result.insert(
                         "path".to_owned(),
-                        Value::String(path.to_string_lossy().into_owned()),
+                        Value::String(handle.path().to_string_lossy().into_owned()),
                     );
                 }
                 None => {
@@ -1503,6 +1542,19 @@ fn main() {
             let initialization_script = build_initialization_script();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .initialization_script(initialization_script)
+                .on_navigation(|url| {
+                    if is_internal_webview_url(url) {
+                        return true;
+                    }
+                    open_external_url(url);
+                    false
+                })
+                .on_new_window(|url, _features| {
+                    if !is_internal_webview_url(&url) {
+                        open_external_url(&url);
+                    }
+                    NewWindowResponse::Deny
+                })
                 .title(PRODUCT_NAME)
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(900.0, 620.0)
