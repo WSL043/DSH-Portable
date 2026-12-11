@@ -89,3 +89,23 @@ test('public experimental exceptions join the release while private apps stay ex
   callbacks.json = async url => url.endsWith('/apps/cli/package.json') ? { private: true } : originalJson(url)
   assert.equal((await readOfficialSourceMetadata(commit, callbacks)).packedFamilies.dsh, 2)
 })
+
+test('0.3.0-alpha.1 counts public vendor/im packages while excluding private vendor/im manifests', async () => {
+  const familiesWithVendorIm = familiesSource
+    .replace('packages/!(experimental)/*/package.json', 'packages/*/*/package.json')
+    .replace("readonly patterns = ['vendor/*/package.json'] as const", "readonly patterns = ['vendor/*/package.json', 'vendor/im/*/package.json'] as const")
+  const tree = {
+    truncated: false,
+    tree: [
+      { path: 'packages/core/one/package.json', type: 'blob' },
+      { path: 'apps/cli/package.json', type: 'blob' },
+      { path: 'vendor/one/package.json', type: 'blob' },
+      { path: 'vendor/im/core/package.json', type: 'blob' },
+      { path: 'vendor/im/private-adapter/package.json', type: 'blob' },
+    ],
+  }
+  const callbacks = fixture({ families: familiesWithVendorIm, tree })
+  const originalJson = callbacks.json
+  callbacks.json = async url => url.endsWith('/vendor/im/private-adapter/package.json') ? { private: true } : originalJson(url)
+  assert.deepEqual((await readOfficialSourceMetadata(commit, callbacks)).packedFamilies, { dsh: 2, vendor: 2, landlock: 0 })
+})
