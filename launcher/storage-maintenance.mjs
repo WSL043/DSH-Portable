@@ -105,39 +105,56 @@ async function readPortableInstanceId(portableRoot, baseStateRoot) {
   return null
 }
 
+async function pruneEmptyDirectories(directories) {
+  for (const dir of directories) {
+    if (!dir) break
+    try {
+      const info = await lstat(dir)
+      if (!info.isDirectory() || info.isSymbolicLink()) break
+      await rmdir(dir)
+    } catch {
+      break
+    }
+  }
+}
+
 async function cleanScopedRetiredWebViewUserData({
-  root, baseStateRoot, env, signal, inspectProcesses = inspectWebViewUserDataProcessesDefault,
+  root,
+  baseStateRoot,
+  env,
+  signal,
+  retiredParentDir,
+  activeParentDir,
+  inspectProcesses = inspectWebViewUserDataProcessesDefault,
 }) {
   if (signal?.aborted) return { removed: 0, deferred: 0, cancelled: true }
-  if (!env?.LOCALAPPDATA || existsSync(path.join(root, 'installed-mode.json'))) {
+  if (!retiredParentDir || !activeParentDir || existsSync(path.join(root, 'installed-mode.json'))) {
     return { removed: 0, deferred: 0, cancelled: false }
   }
   const instanceId = await readPortableInstanceId(root, baseStateRoot)
   if (!instanceId) return { removed: 0, deferred: 0, cancelled: false }
   const locationKey = portableLocationKey(root)
-  const dshPortableDir = path.join(env.LOCALAPPDATA, 'DSH-Portable')
-  const webviewRootDir = path.join(dshPortableDir, 'webview2')
+  const webviewRootDir = path.join(retiredParentDir, 'webview2')
   const instanceDir = path.join(webviewRootDir, instanceId)
   const targetDir = path.join(instanceDir, locationKey)
 
-  const configuredDataRoot = String(env.DSH_PORTABLE_DATA_ROOT ?? '').trim()
-  const activeDataRoot = configuredDataRoot
-    ? path.resolve(configuredDataRoot)
-    : path.resolve(baseStateRoot, 'data', 'cache')
-  const activeTarget = path.join(activeDataRoot, 'webview2', instanceId, locationKey)
+  const activeTarget = path.join(activeParentDir, 'webview2', instanceId, locationKey)
   if (sameComparablePath(targetDir, activeTarget)) return { removed: 0, deferred: 0, cancelled: false }
 
   let targetInfo
   try {
     targetInfo = await lstat(targetDir)
   } catch (error) {
-    if (error?.code === 'ENOENT') return { removed: 0, deferred: 0, cancelled: false }
+    if (error?.code === 'ENOENT') {
+      await pruneEmptyDirectories([instanceDir, webviewRootDir, retiredParentDir])
+      return { removed: 0, deferred: 0, cancelled: false }
+    }
     throw error
   }
   if (!targetInfo.isDirectory() || targetInfo.isSymbolicLink()) {
     return { removed: 0, deferred: 1, cancelled: false }
   }
-  for (const ancestor of [dshPortableDir, webviewRootDir, instanceDir]) {
+  for (const ancestor of [retiredParentDir, webviewRootDir, instanceDir]) {
     const info = await lstat(ancestor)
     if (!info.isDirectory() || info.isSymbolicLink()) {
       return { removed: 0, deferred: 1, cancelled: false }
@@ -174,15 +191,7 @@ async function cleanScopedRetiredWebViewUserData({
 
   if (signal?.aborted) return { removed: 0, deferred: 0, cancelled: true }
   await rm(targetDir, { recursive: true, force: false })
-  for (const parent of [instanceDir, webviewRootDir, dshPortableDir]) {
-    try {
-      const info = await lstat(parent)
-      if (!info.isDirectory() || info.isSymbolicLink()) break
-      await rmdir(parent)
-    } catch {
-      break
-    }
-  }
+  await pruneEmptyDirectories([instanceDir, webviewRootDir, retiredParentDir])
   return { removed: 1, deferred: 0, cancelled: false }
 }
 
@@ -223,22 +232,28 @@ export async function cleanRetainedStorage(context, {
   }
   const baseStateRoot = resolveBaseStateRoot(context, env)
   const portableCacheActive = portableFolderCacheEnabled(context.root, baseStateRoot, env)
+  const configuredDataRoot = String(env.DSH_PORTABLE_DATA_ROOT ?? '').trim()
+  const portableCacheRoot = path.resolve(baseStateRoot, 'data', 'cache')
+  const systemCacheRoot = env.LOCALAPPDATA ? path.resolve(env.LOCALAPPDATA, 'DSH-Portable') : null
 
   try {
     absorbRuntime(await cleanRuntime(context.root, { signal, env, baseStateRoot, budgetMs: 3000, maxEntries: 100000, measure: false }))
-    if (portableCacheActive && !env.DSH_PORTABLE_RUNTIME_CACHE && !signal?.aborted) {
-      const legacyRuntimeParent = path.resolve(defaultSystemRuntimeCacheParent(env))
+    if (!env.DSH_PORTABLE_RUNTIME_CACHE && !signal?.aborted) {
       const activeRuntimeParent = path.resolve(runtimeCacheParent(env, context.root, baseStateRoot))
-      if (legacyRuntimeParent !== activeRuntimeParent) {
+      const retiredRuntimeParent = portableCacheActive
+        ? path.resolve(defaultSystemRuntimeCacheParent(env))
+        : (!configuredDataRoot ? path.join(portableCacheRoot, 'runtime-cache') : null)
+      if (retiredRuntimeParent && retiredRuntimeParent !== activeRuntimeParent && existsSync(retiredRuntimeParent)) {
         absorbRuntime(await cleanRuntime(context.root, {
           signal,
-          env: { ...env, DSH_PORTABLE_RUNTIME_CACHE: legacyRuntimeParent },
+          env: { ...env, DSH_PORTABLE_RUNTIME_CACHE: retiredRuntimeParent },
           baseStateRoot,
           cleanCurrentHash: true,
           budgetMs: 3000,
           maxEntries: 100000,
           measure: false,
         }))
+        await pruneEmptyDirectories([retiredRuntimeParent, path.dirname(retiredRuntimeParent)])
       }
     }
   } catch (error) {
@@ -248,32 +263,49 @@ export async function cleanRetainedStorage(context, {
   else {
     try {
       absorbWebView(await cleanWebView(context.root, { signal, env, baseStateRoot, budgetMs: 3000, maxEntries: 100000, measure: false }))
-      if (portableCacheActive && !env.DSH_PORTABLE_WEBVIEW_CACHE && env.LOCALAPPDATA && !signal?.aborted) {
-        const legacyWebViewBase = path.resolve(path.join(env.LOCALAPPDATA, 'DSH-Portable', 'webview2-cache'))
+      if (!env.DSH_PORTABLE_WEBVIEW_CACHE && !signal?.aborted) {
         const activeWebViewCache = path.resolve(webViewCacheEnvironment(env, context.root, baseStateRoot).DSH_PORTABLE_RUNTIME_CACHE)
-        if (path.resolve(legacyWebViewBase, 'managed-v1') !== activeWebViewCache) {
+        const retiredWebViewBase = portableCacheActive && systemCacheRoot
+          ? path.join(systemCacheRoot, 'webview2-cache')
+          : (!portableCacheActive && !configuredDataRoot ? path.join(portableCacheRoot, 'webview2-cache') : null)
+        if (retiredWebViewBase && path.resolve(retiredWebViewBase, 'managed-v1') !== activeWebViewCache && existsSync(retiredWebViewBase)) {
           absorbWebView(await cleanWebView(context.root, {
             signal,
-            env: { ...env, DSH_PORTABLE_WEBVIEW_CACHE: legacyWebViewBase },
+            env: { ...env, DSH_PORTABLE_WEBVIEW_CACHE: retiredWebViewBase },
             baseStateRoot,
             cleanCurrentHash: true,
             budgetMs: 3000,
             maxEntries: 100000,
             measure: false,
           }))
+          await pruneEmptyDirectories([
+            path.join(retiredWebViewBase, 'managed-v1'),
+            retiredWebViewBase,
+            path.dirname(retiredWebViewBase),
+          ])
         }
       }
-      if (portableCacheActive && env.LOCALAPPDATA && !signal?.aborted) {
-        const scoped = await cleanScopedRetiredWebViewUserData({
-          root: context.root,
-          baseStateRoot,
-          env,
-          signal,
-          inspectProcesses: inspectWebViewUserDataProcesses,
-        })
-        result.webviews += scoped.removed
-        result.deferred += scoped.deferred
-        result.limited ||= scoped.cancelled
+      if (systemCacheRoot && !signal?.aborted) {
+        const retiredParentDir = portableCacheActive
+          ? systemCacheRoot
+          : (!configuredDataRoot ? portableCacheRoot : null)
+        const activeParentDir = portableCacheActive
+          ? (configuredDataRoot ? path.resolve(configuredDataRoot) : portableCacheRoot)
+          : systemCacheRoot
+        if (retiredParentDir && existsSync(path.join(retiredParentDir, 'webview2'))) {
+          const scoped = await cleanScopedRetiredWebViewUserData({
+            root: context.root,
+            baseStateRoot,
+            env,
+            signal,
+            retiredParentDir,
+            activeParentDir,
+            inspectProcesses: inspectWebViewUserDataProcesses,
+          })
+          result.webviews += scoped.removed
+          result.deferred += scoped.deferred
+          result.limited ||= scoped.cancelled
+        }
       }
     } catch (error) { fail('webview', error?.code) }
   }

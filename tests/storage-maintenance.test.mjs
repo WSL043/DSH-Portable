@@ -197,3 +197,78 @@ test('portable cache GC cleans strictly this installation retired webview2 dir a
   await assert.rejects(access(path.join(localAppData, 'DSH-Portable', 'webview2', thisInstanceId)), { code: 'ENOENT' })
   assert.equal(await readFile(path.join(decoyDailyDir, 'EBWebView', 'daily-keep.bin'), 'utf8'), 'daily-dsh')
 })
+
+test('toggling portable cache ON prunes empty legacy runtime-cache and DSH-Portable dirs, and toggling OFF cleans portable data/cache dirs symmetrically', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'portable-symmetric-cache-gc-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const localAppData = path.join(root, 'local-appdata')
+  const portableRoot = path.join(root, 'portable')
+  const currentHash = 'd'.repeat(64)
+  const instanceId = '33333333333333333333333333333333'
+  const resolvedRoot = process.platform === 'win32' ? path.win32.resolve(portableRoot) : path.resolve(portableRoot)
+  const locationKey = createHash('sha256').update(resolvedRoot.toUpperCase(), 'utf8').digest().subarray(0, 16).toString('hex')
+
+  await mkdir(path.join(portableRoot, 'data', 'cache', 'runtime-cache', currentHash), { recursive: true })
+  await mkdir(path.join(portableRoot, 'data', 'cache', 'market-indexes'), { recursive: true })
+  await writeFile(path.join(portableRoot, 'data', 'cache', 'market-indexes', 'keep.json'), '{"ok":true}')
+  await writeFile(path.join(portableRoot, 'data', 'portable-instance.id'), `${instanceId}\n`)
+  await writeFile(path.join(portableRoot, 'data', 'launcher-settings.json'), JSON.stringify({ keepCacheInPortableFolder: true }))
+  await writeFile(path.join(portableRoot, 'runtime-capsule.json'), JSON.stringify({
+    schemaVersion: 1,
+    format: 'dshpack-zstd-v1',
+    sha256: currentHash,
+    filename: 'runtime/DSH-App.dshpack',
+    platform: process.platform,
+    arch: process.arch,
+    required: ['app/package.json'],
+  }))
+
+  // 1) Portable cache ON: legacy LOCALAPPDATA\DSH-Portable\runtime-cache and webview2 should be cleaned AND empty dirs removed.
+  const legacyRuntimeDir = path.join(localAppData, 'DSH-Portable', 'runtime-cache', currentHash)
+  const legacyWebViewDir = path.join(localAppData, 'DSH-Portable', 'webview2', instanceId, locationKey, 'EBWebView')
+  await mkdir(legacyRuntimeDir, { recursive: true })
+  await mkdir(legacyWebViewDir, { recursive: true })
+  await writeFile(path.join(legacyRuntimeDir, 'old.bin'), 'legacy')
+  await writeFile(path.join(legacyWebViewDir, 'old-wv.bin'), 'legacy-wv')
+
+  const baseEnv = {
+    ...process.env,
+    LOCALAPPDATA: localAppData,
+    DSH_PORTABLE_DATA_ROOT: '',
+    DSH_PORTABLE_RUNTIME_CACHE: '',
+    DSH_PORTABLE_WEBVIEW_CACHE: '',
+  }
+  const cleanLogs = async () => ({ removed: 0, deferred: 0, limited: false, failures: [] })
+  const onResult = await cleanRetainedStorage({ root: portableRoot }, {
+    env: baseEnv,
+    cleanLogs,
+    inspectWebViewUserDataProcesses: async () => [],
+  })
+  assert.equal(onResult.complete, true)
+  assert.equal(onResult.runtimes, 1)
+  assert.equal(onResult.webviews, 1)
+  await assert.rejects(access(path.join(localAppData, 'DSH-Portable', 'runtime-cache')), { code: 'ENOENT' })
+  await assert.rejects(access(path.join(localAppData, 'DSH-Portable')), { code: 'ENOENT' })
+
+  // 2) Toggle portable cache OFF: retired portable data\cache\runtime-cache and data\cache\webview2 are cleaned symmetrically,
+  //    while data\cache\market-indexes is preserved!
+  await writeFile(path.join(portableRoot, 'data', 'launcher-settings.json'), JSON.stringify({ keepCacheInPortableFolder: false }))
+  const portableWebViewDir = path.join(portableRoot, 'data', 'cache', 'webview2', instanceId, locationKey, 'EBWebView')
+  await mkdir(portableWebViewDir, { recursive: true })
+  await writeFile(path.join(portableWebViewDir, 'portable-wv.bin'), 'portable-wv')
+  await mkdir(path.join(localAppData, 'DSH-Portable', 'runtime-cache', currentHash), { recursive: true })
+
+  const offResult = await cleanRetainedStorage({ root: portableRoot }, {
+    env: baseEnv,
+    cleanLogs,
+    inspectWebViewUserDataProcesses: async () => [],
+  })
+  assert.equal(offResult.complete, true)
+  assert.equal(offResult.runtimes, 1)
+  assert.equal(offResult.webviews, 1)
+  await assert.rejects(access(path.join(portableRoot, 'data', 'cache', 'runtime-cache')), { code: 'ENOENT' })
+  await assert.rejects(access(path.join(portableRoot, 'data', 'cache', 'webview2')), { code: 'ENOENT' })
+  // Active system runtime cache & unrelated market index cache remain intact.
+  await access(path.join(localAppData, 'DSH-Portable', 'runtime-cache', currentHash))
+  assert.equal(await readFile(path.join(portableRoot, 'data', 'cache', 'market-indexes', 'keep.json'), 'utf8'), '{"ok":true}')
+})

@@ -683,9 +683,17 @@ export function buildDshEnv(layout, source = process.env) {
     // Source checkouts and early bootstrap stages may not have COMPONENTS.json yet.
   }
   for (const key of Object.keys(environment)) {
-    if (key.toLowerCase() === 'pnpm_config_store_dir') delete environment[key]
+    const lower = key.toLowerCase()
+    if (lower === 'pnpm_config_store_dir'
+      || (environment.DSH_PORTABLE_DATA_ROOT && (lower === 'pnpm_config_cache_dir' || lower === 'pnpm_config_state_dir'))) {
+      delete environment[key]
+    }
   }
   environment.pnpm_config_store_dir = layout.packageManagerStore
+  if (environment.DSH_PORTABLE_DATA_ROOT) {
+    environment.pnpm_config_cache_dir = paths.join(environment.DSH_PORTABLE_DATA_ROOT, 'pnpm-cache')
+    environment.pnpm_config_state_dir = paths.join(environment.DSH_PORTABLE_DATA_ROOT, 'pnpm-state')
+  }
   return environment
 }
 

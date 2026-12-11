@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -112,6 +112,30 @@ test('Portable host maintenance runs stale update-operation cleanup and records 
     await Promise.race([done, delay(1000).then(() => { throw new Error('maintenance did not run') })])
     assert.deepEqual(events.find(event => event.component === 'update-operations'), {
       component: 'update-operations', phase: 'maintenance-complete', fields: { removed: 1 },
+    })
+  } finally { stop() }
+})
+
+test('background cache cleanup also runs when portable cache was turned OFF but retired data/cache dirs remain', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-retired-portable-cache-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(path.join(root, 'data', 'cache', 'webview2'), { recursive: true })
+  await writeFile(path.join(root, 'data', 'launcher-settings.json'), JSON.stringify({ keepCacheInPortableFolder: false }))
+  let report
+  const recorded = new Promise(resolve => { report = resolve })
+  const stop = scheduleHostMaintenance({ root }, {
+    delayMs: 1,
+    cleanRuntime: async () => ({ retained: [], removed: [] }),
+    cleanLogs: async () => ({ removed: 0 }),
+    cleanLegacyCache: async () => ({
+      complete: true, runtimes: 1, webviews: 1, deferred: 0, limited: false, failures: [],
+    }),
+    record(component, phase, fields) { if (component === 'legacy-cache') report({ phase, fields }) },
+  })
+  try {
+    assert.deepEqual(await Promise.race([recorded, delay(1000)]), {
+      phase: 'maintenance-complete',
+      fields: { runtimes: 1, webviews: 1, deferred: 0, limited: false, failures: [] },
     })
   } finally { stop() }
 })

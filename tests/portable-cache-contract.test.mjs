@@ -97,6 +97,8 @@ test('layoutForRoot preserves 5-arg signature and buildDshEnv propagates DSH_POR
   const dshEnv = buildDshEnv(layout, { PATH: '' })
   assert.equal(dshEnv.DSH_PORTABLE_BASE_STATE_ROOT, path.resolve(baseStateRoot))
   assert.equal(dshEnv.DSH_PORTABLE_DATA_ROOT, path.join(path.resolve(baseStateRoot), 'data', 'cache'))
+  assert.equal(dshEnv.pnpm_config_cache_dir, path.join(path.resolve(baseStateRoot), 'data', 'cache', 'pnpm-cache'))
+  assert.equal(dshEnv.pnpm_config_state_dir, path.join(path.resolve(baseStateRoot), 'data', 'cache', 'pnpm-state'))
 })
 
 test('host-maintenance forwards resolved baseStateRoot from named-env stateRoot or context', async () => {

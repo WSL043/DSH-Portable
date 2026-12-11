@@ -1,7 +1,14 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { cleanUnusedRuntimeCaches, portableFolderCacheEnabled } from './runtime-capsule.mjs'
 import { cleanProfileLogs, cleanRetainedStorage } from './storage-maintenance.mjs'
 import { appendStartupTrace } from './startup-trace.mjs'
+
+function hasRetiredPortableCache(baseStateRoot) {
+  if (!baseStateRoot) return false
+  const cacheRoot = path.join(path.resolve(baseStateRoot), 'data', 'cache')
+  return ['runtime-cache', 'webview2-cache', 'webview2'].some(name => existsSync(path.join(cacheRoot, name)))
+}
 
 function resolveBaseStateRoot(root, stateRoot, baseStateRoot, env = process.env) {
   if (baseStateRoot) return path.resolve(baseStateRoot)
@@ -66,7 +73,7 @@ export function scheduleHostMaintenance({ root, runtimeRoot, stateRoot, baseStat
         if (result.removed || result.deferred || result.limited || result.failures?.length) record('plugin-logs', 'maintenance-complete', result)
       } catch (error) { record('plugin-logs', 'maintenance-deferred', { code: error?.code || 'unsupported' }) }
       if (stopped) return
-      if (portableFolderCacheEnabled(root, resolvedBaseStateRoot)) {
+      if (portableFolderCacheEnabled(root, resolvedBaseStateRoot) || hasRetiredPortableCache(resolvedBaseStateRoot)) {
         try {
           const result = await cleanLegacyCache({ signal: controller.signal })
           if (result.runtimes || result.webviews || !result.complete) {
