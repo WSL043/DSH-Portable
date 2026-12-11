@@ -271,4 +271,12 @@ test('toggling portable cache ON prunes empty legacy runtime-cache and DSH-Porta
   // Active system runtime cache & unrelated market index cache remain intact.
   await access(path.join(localAppData, 'DSH-Portable', 'runtime-cache', currentHash))
   assert.equal(await readFile(path.join(portableRoot, 'data', 'cache', 'market-indexes', 'keep.json'), 'utf8'), '{"ok":true}')
+
+  // 3) Unix-like env without LOCALAPPDATA must not throw in webview retired-cache cleanup.
+  const unixResult = await cleanRetainedStorage({ root: portableRoot }, {
+    env: { PATH: process.env.PATH || '', HOME: root, DSH_PORTABLE_RUNTIME_CACHE: path.join(root, 'unix-runtime-cache') },
+    cleanLogs,
+  })
+  assert.equal(unixResult.complete, true)
+  assert.deepEqual(unixResult.failures, [])
 })

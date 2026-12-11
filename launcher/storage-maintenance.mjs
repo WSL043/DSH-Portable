@@ -264,25 +264,30 @@ export async function cleanRetainedStorage(context, {
     try {
       absorbWebView(await cleanWebView(context.root, { signal, env, baseStateRoot, budgetMs: 3000, maxEntries: 100000, measure: false }))
       if (!env.DSH_PORTABLE_WEBVIEW_CACHE && !signal?.aborted) {
-        const activeWebViewCache = path.resolve(webViewCacheEnvironment(env, context.root, baseStateRoot).DSH_PORTABLE_RUNTIME_CACHE)
         const retiredWebViewBase = portableCacheActive && systemCacheRoot
           ? path.join(systemCacheRoot, 'webview2-cache')
           : (!portableCacheActive && !configuredDataRoot ? path.join(portableCacheRoot, 'webview2-cache') : null)
-        if (retiredWebViewBase && path.resolve(retiredWebViewBase, 'managed-v1') !== activeWebViewCache && existsSync(retiredWebViewBase)) {
-          absorbWebView(await cleanWebView(context.root, {
-            signal,
-            env: { ...env, DSH_PORTABLE_WEBVIEW_CACHE: retiredWebViewBase },
-            baseStateRoot,
-            cleanCurrentHash: true,
-            budgetMs: 3000,
-            maxEntries: 100000,
-            measure: false,
-          }))
-          await pruneEmptyDirectories([
-            path.join(retiredWebViewBase, 'managed-v1'),
-            retiredWebViewBase,
-            path.dirname(retiredWebViewBase),
-          ])
+        if (retiredWebViewBase && existsSync(retiredWebViewBase)) {
+          let activeWebViewCache = null
+          try {
+            activeWebViewCache = path.resolve(webViewCacheEnvironment(env, context.root, baseStateRoot).DSH_PORTABLE_RUNTIME_CACHE)
+          } catch {}
+          if (path.resolve(retiredWebViewBase, 'managed-v1') !== activeWebViewCache) {
+            absorbWebView(await cleanWebView(context.root, {
+              signal,
+              env: { ...env, DSH_PORTABLE_WEBVIEW_CACHE: retiredWebViewBase },
+              baseStateRoot,
+              cleanCurrentHash: true,
+              budgetMs: 3000,
+              maxEntries: 100000,
+              measure: false,
+            }))
+            await pruneEmptyDirectories([
+              path.join(retiredWebViewBase, 'managed-v1'),
+              retiredWebViewBase,
+              path.dirname(retiredWebViewBase),
+            ])
+          }
         }
       }
       if (systemCacheRoot && !signal?.aborted) {
