@@ -143,7 +143,7 @@ https://cdn.jsdelivr.net/gh/WSL043/DSH-Portable-Updates@market-index/awesome-ind
 **可选内核（最多 5 个已验证版本）** · 设置 → 更新 · 正式版 0.6.5 起支持（首发 0.6.5-rc.1）。
 
 <details>
-<summary>查看 Portable 0.9.21 的可选内核</summary>
+<summary>查看 Portable 0.9.22 的可选内核</summary>
 
 | 平台 | 可选内核 |
 | --- | --- |
