@@ -320,6 +320,17 @@ Windows 文件目前没有数字签名，Microsoft Defender 有时会对刚发�
 2. 确认可信后，打开 Windows 安全中心 → 病毒和威胁防护 → 保护历史记录，选中该项，选择“操作”→“还原”（或“允许在设备上”），再重新解压并启动。
 3. 请在 [Issue](https://github.com/WSL043/DSH-Portable/issues/new?template=bug-report.yml) 中告知具体的威胁名称和 Portable 版本，我们会把文件提交给微软重新分析。
 
+### 双击后长时间转圈，程序才出现
+
+浏览器下载的文件会带“来自其他计算机”的安全标记。用资源管理器双击这类未签名程序时，Windows SmartScreen / Microsoft Defender 会先联网核对信誉，网络慢时可能转圈几十秒，程序进程要等核对结束才会出现；在命令行里启动不经过这一步，所以不会卡。这不是 Portable 内部卡顿（见 [#284](https://github.com/WSL043/DSH-Portable/issues/284)）。
+
+先按上文核对 SHA-256，确认可信后任选一种方式去掉标记：
+
+1. 右键文件 → **属性** → 常规页底部勾选 **解除锁定** → 确定。ZIP 请在**解压前**对 ZIP 本身解除锁定，解压出的文件就不会再带标记。
+2. 或在 PowerShell 中运行 `Unblock-File -LiteralPath .\DSH-Portable-windows-x64.exe`；ZIP 用 `Unblock-File -LiteralPath .\DSH-Portable-windows-x64-offline.zip` 后再解压。
+
+在线启动器准备的 `DSH-Portable` 文件夹由启动器直接下载，不带这个标记；日常请直接运行文件夹中的 `DeepSeek-Herness.exe`。
+
 ## 获取帮助
 
 - [提交 Bug 报告](https://github.com/WSL043/DSH-Portable/issues/new?template=bug-report.yml)

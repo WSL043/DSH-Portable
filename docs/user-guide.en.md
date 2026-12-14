@@ -301,6 +301,17 @@ Windows files are unsigned, and Microsoft Defender sometimes flags a freshly pub
 2. If you trust the file, open Windows Security → Virus & threat protection → Protection history, select the item, and choose Actions → Restore (or Allow on device). Then extract again and start it.
 3. Please report the exact threat name and Portable version in an [issue](https://github.com/WSL043/DSH-Portable/issues/new?template=bug-report.yml); the file can then be submitted to Microsoft for re-analysis.
 
+### Double-clicking spins for a long time before the program appears
+
+Files downloaded by a browser carry a "came from another computer" security mark. When you double-click such an unsigned program in File Explorer, Windows SmartScreen / Microsoft Defender first checks its reputation online; on a slow network this can spin for tens of seconds, and the process only appears after the check ends. Starting it from a command line skips this step, so it does not hang. This is not a delay inside Portable (see [#284](https://github.com/WSL043/DSH-Portable/issues/284)).
+
+Verify the SHA-256 as described above first. If you trust the file, remove the mark in either way:
+
+1. Right-click the file → **Properties** → check **Unblock** at the bottom of the General tab → OK. For a ZIP, unblock the ZIP itself **before extracting** so the extracted files do not inherit the mark.
+2. Or run `Unblock-File -LiteralPath .\DSH-Portable-windows-x64.exe` in PowerShell; for a ZIP, run `Unblock-File -LiteralPath .\DSH-Portable-windows-x64-offline.zip` and then extract it.
+
+The `DSH-Portable` folder prepared by the online launcher is downloaded by the launcher itself and does not carry this mark; for daily use, run `DeepSeek-Herness.exe` inside that folder.
+
 ## Get help
 
 - [Report a bug](https://github.com/WSL043/DSH-Portable/issues/new?template=bug-report.yml)

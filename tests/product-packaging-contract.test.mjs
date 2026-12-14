@@ -1201,3 +1201,22 @@ test('main CI pins reviewed stable and preview source independently of mutable l
   const expectedGuard = `if(process.env.GITHUB_REF==='refs/heads/main'){const fs=require('fs');const preview=require('./package.json').version.includes('-');const lock=require(preview?'./upstream.preview.lock.json':'./upstream.lock.json');const expected=preview?'${preview}':'${stable}';if(lock.dsh.reviewedCommit!==expected||require('./upstream.lock.json').pnpm.sourceBuild.reviewedCommit!=='${pnpm}')throw Error('Default-branch source changed and requires explicit review')}`
   assert.equal(guard, expectedGuard)
 })
+
+test('Windows Mark-of-the-Web launch delay guidance stays in guides and release notes (#284)', async () => {
+  const [chinese, english, releaseTemplate] = await Promise.all([
+    read('docs/user-guide.zh-CN.md'),
+    read('docs/user-guide.en.md'),
+    read('templates/RELEASE-NOTES.md'),
+  ])
+  for (const guide of [chinese, english]) {
+    assert.match(guide, /SmartScreen/)
+    assert.match(guide, /Unblock-File -LiteralPath \.\\DSH-Portable-windows-x64\.exe/)
+    assert.match(guide, /Unblock-File -LiteralPath \.\\DSH-Portable-windows-x64-offline\.zip/)
+    assert.match(guide, /issues\/284/)
+  }
+  assert.match(chinese, /### 双击后长时间转圈，程序才出现/)
+  assert.match(english, /### Double-clicking spins for a long time before the program appears/)
+  const releaseNotes = renderReleaseNotes(releaseTemplate, 'v0.9.23', '0.3.0-rc.2')
+  assert.match(releaseNotes, /user-guide\.zh-CN\.md#双击后长时间转圈程序才出现/)
+  assert.match(releaseNotes, /user-guide\.en\.md#double-clicking-spins-for-a-long-time-before-the-program-appears/)
+})

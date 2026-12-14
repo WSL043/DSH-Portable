@@ -40,6 +40,8 @@
 
 </details>
 
+Windows 文件未签名：双击后若长时间转圈，请先核对 `checksums.txt` 中的 SHA-256，再右键文件 → 属性 → 解除锁定（[说明](https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.zh-CN.md#双击后长时间转圈程序才出现)）。
+
 [安全策略](https://github.com/WSL043/DSH-Portable/blob/main/SECURITY.md) · [代码签名策略](https://github.com/WSL043/DSH-Portable/blob/main/CODE_SIGNING.md)
 
 ---
@@ -87,5 +89,7 @@
 - Linux ARM64: [AppImage](https://github.com/WSL043/DSH-Portable/releases/latest/download/DeepSeek-Herness-linux-arm64.AppImage) · [complete portable folder](https://github.com/WSL043/DSH-Portable/releases/latest/download/DSH-Portable-linux-arm64.tar.gz)
 
 </details>
+
+Windows files are unsigned: if double-clicking spins for a long time, verify the SHA-256 in `checksums.txt`, then right-click the file → Properties → Unblock ([details](https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.en.md#double-clicking-spins-for-a-long-time-before-the-program-appears)).
 
 [Security policy](https://github.com/WSL043/DSH-Portable/blob/main/SECURITY.md) · [Code-signing policy](https://github.com/WSL043/DSH-Portable/blob/main/CODE_SIGNING.md)
