@@ -3,8 +3,10 @@ import { constants } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rmdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { writeDataFileAtomic } from '../../launcher/data-paths.mjs'
 import { inspectDataArchive, restoreDataArchive } from '../../launcher/data-transfer.mjs'
 import { layoutForRoot } from '../../launcher/portable-core.mjs'
+import { normalizeCustomUpdateMirror } from '../../launcher/update-mirrors.mjs'
 
 // Maintenance entry, run from a checkout with Node 24. The pure package needs no
 // Node installation or new runtime adapter. Use the Native data-export format.
@@ -32,7 +34,13 @@ export async function migrateZeroXLauncherSettings(sourceSettings, targetBaseDat
   const updateCheckEnabled = typeof source.productUpdateCheckEnabled === 'boolean'
     ? source.productUpdateCheckEnabled
     : source.updateCheckEnabled === true
-  const customUpdateMirror = typeof source.customUpdateMirror === 'string' ? source.customUpdateMirror.trim() : ''
+  const rawMirror = typeof source.customUpdateMirror === 'string' ? source.customUpdateMirror.trim() : ''
+  let customUpdateMirror = ''
+  let rejectedMirror = ''
+  if (rawMirror) {
+    try { customUpdateMirror = normalizeCustomUpdateMirror(rawMirror) }
+    catch { rejectedMirror = rawMirror }
+  }
   const migrated = {
     schemaVersion: 2,
     closeBehavior,
@@ -46,13 +54,14 @@ export async function migrateZeroXLauncherSettings(sourceSettings, targetBaseDat
   for (const key of ZERO_X_ONLY_SETTINGS_KEYS) {
     if (Object.hasOwn(source, key)) legacyArchive[key] = source[key]
   }
+  if (rejectedMirror) legacyArchive.rejectedCustomUpdateMirror = rejectedMirror
   await mkdir(path.join(targetBaseDataDir, 'launcher'), { recursive: true })
   const targetFile = path.join(targetBaseDataDir, 'launcher-settings.json')
-  await writeFile(targetFile, `${JSON.stringify(migrated, null, 2)}\n`, 'utf8')
+  await writeDataFileAtomic(targetFile, Buffer.from(`${JSON.stringify(migrated, null, 2)}\n`, 'utf8'))
   let legacyFile = null
   if (Object.keys(legacyArchive).length > 0) {
     legacyFile = path.join(targetBaseDataDir, 'launcher', 'legacy-0x-settings.json')
-    await writeFile(legacyFile, `${JSON.stringify({ schemaVersion: 1, archivedAt: new Date().toISOString(), legacy0x: legacyArchive }, null, 2)}\n`, 'utf8')
+    await writeDataFileAtomic(legacyFile, Buffer.from(`${JSON.stringify({ schemaVersion: 1, archivedAt: new Date().toISOString(), legacy0x: legacyArchive }, null, 2)}\n`, 'utf8'))
   }
   return { migrated, targetFile, legacyArchive, legacyFile }
 }

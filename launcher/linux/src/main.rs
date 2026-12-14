@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         OnceLock,
     },
     thread,
@@ -37,6 +37,8 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 static UPDATE_PROMPT_OPEN: AtomicBool = AtomicBool::new(false);
 static HAS_RUNNING_SESSION: AtomicBool = AtomicBool::new(false);
 static UI_LOCALE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static SETTINGS_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SETTINGS_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 static NATIVE_LOCALES: OnceLock<Value> = OnceLock::new();
 
 const NATIVE_BRIDGE_SCRIPT: &str = r#"
@@ -281,12 +283,36 @@ fn cli_paths(root: &Path) -> (PathBuf, PathBuf) {
     )
 }
 
+fn has_authority_at(raw: &str) -> bool {
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphabetic()
+        || !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
+    {
+        return false;
+    }
+    rest.split('/')
+        .next()
+        .is_some_and(|authority| authority.contains('@'))
+}
+
 fn normalize_custom_update_mirror(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Some(String::new());
     }
-    if trimmed.chars().any(char::is_whitespace) {
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return None;
+    }
+    if trimmed.contains('?') || trimmed.contains('#') || has_authority_at(trimmed) {
         return None;
     }
     let parsed = Url::parse(trimmed).ok()?;
@@ -471,14 +497,47 @@ fn read_shell_settings(layout: &ProductLayout) -> ShellSettings {
     settings
 }
 
-fn write_shell_settings(layout: &ProductLayout, settings: &ShellSettings) -> io::Result<()> {
-    let filename = settings_file(layout);
+fn write_settings_bytes_atomic(filename: &Path, payload: &[u8]) -> io::Result<()> {
     if let Some(parent) = filename.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temporary = filename.with_extension(format!("json.{}.tmp", std::process::id()));
-    fs::write(&temporary, serde_json::to_vec_pretty(settings).unwrap())?;
-    fs::rename(temporary, filename)
+    let seq = SETTINGS_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temporary = filename.with_extension(format!("json.{}.{}.tmp", std::process::id(), seq));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    let write_result = (|| -> io::Result<()> {
+        file.write_all(payload)?;
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temporary, filename) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_shell_settings(layout: &ProductLayout, settings: &ShellSettings) -> io::Result<()> {
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let filename = settings_file(layout);
+    let mut serialized = serde_json::to_value(settings)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if let Some(object) = serialized.as_object_mut() {
+        object.insert("schemaVersion".to_owned(), Value::from(2));
+    }
+    let mut bytes = serde_json::to_vec_pretty(&serialized)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    bytes.push(b'\n');
+    write_settings_bytes_atomic(&filename, &bytes)
 }
 
 fn preferred_locale(layout: &ProductLayout) -> String {
@@ -831,6 +890,9 @@ fn bridge_result(kind: &str, request_id: String) -> serde_json::Map<String, Valu
 }
 
 fn save_launcher_preferences(layout: &ProductLayout, message: &Value) -> Result<(), String> {
+    let _guard = SETTINGS_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let filename = settings_file(layout);
     let mut value = fs::read_to_string(&filename)
         .ok()
@@ -876,20 +938,11 @@ fn save_launcher_preferences(layout: &ProductLayout, message: &Value) -> Result<
     if let Some(field) = object.get("productUpdateCheckEnabled").cloned() {
         object.insert("updateCheckEnabled".to_owned(), field);
     }
-    fs::create_dir_all(
-        filename
-            .parent()
-            .ok_or("settings directory is unavailable")?,
-    )
-    .map_err(|error| error.to_string())?;
-    fs::write(
-        filename,
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
-        ),
-    )
-    .map_err(|error| error.to_string())
+    let payload = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
+    );
+    write_settings_bytes_atomic(&filename, payload.as_bytes()).map_err(|error| error.to_string())
 }
 
 fn exact_relaunch_executable() -> Result<PathBuf, String> {
@@ -1629,4 +1682,130 @@ fn main() {
                 stop_and_exit(app.clone());
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirror_url_trust_boundary_matches_cross_language_corpus() {
+        let accepted = [
+            ("", ""),
+            ("   ", ""),
+            ("https://mirror.example.com", "https://mirror.example.com/"),
+            ("https://mirror.example.com/", "https://mirror.example.com/"),
+            (
+                "https://mirror.example.com/sub/path",
+                "https://mirror.example.com/sub/path/",
+            ),
+            (
+                "https://mirror.example.com:8443/prefix/",
+                "https://mirror.example.com:8443/prefix/",
+            ),
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080/"),
+            ("http://127.0.0.1:8080/m", "http://127.0.0.1:8080/m/"),
+            ("http://localhost:9000/", "http://localhost:9000/"),
+            ("http://[::1]:7890/p", "http://[::1]:7890/p/"),
+            ("http://[::1]/", "http://[::1]/"),
+            ("http://[0:0:0:0:0:0:0:1]:7890/p", "http://[::1]:7890/p/"),
+        ];
+        for (input, expected) in accepted {
+            assert_eq!(
+                normalize_custom_update_mirror(input).as_deref(),
+                Some(expected),
+                "expected {input:?} to normalize to {expected:?}"
+            );
+        }
+
+        let rejected = [
+            "https://mirror.example.com/?",
+            "https://mirror.example.com/#",
+            "https://mirror.example.com/?a=1",
+            "https://mirror.example.com/#frag",
+            "https://@mirror.example.com/",
+            "https://:@mirror.example.com/",
+            "https://user:pass@mirror.example.com/",
+            "https://user@mirror.example.com/",
+            "http://evil.example.com/",
+            "http://127.0.0.2:8080/",
+            "http://0.0.0.0:8080/",
+            "http://localhost.evil.com:8080/",
+            "http://127.0.0.1.nip.io:8080/",
+            "http://[::ffff:127.0.0.1]:8080/",
+            "https://mirror.example.com/has space/",
+            "https://mirror.example.com/\tfoo/",
+            "https://mirror.example.com/\u{0007}bell/",
+            "ftp://mirror.example.com/",
+            "file:///C:/Windows/System32",
+            "javascript:alert(1)",
+            "not a url",
+        ];
+        for input in rejected {
+            assert_eq!(
+                normalize_custom_update_mirror(input),
+                None,
+                "expected {input:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn loopback_no_proxy_merge_is_idempotent_and_case_insensitive() {
+        assert_eq!(merge_loopback_no_proxy(""), "127.0.0.1,localhost,::1");
+        assert_eq!(
+            merge_loopback_no_proxy("127.*, LOCALHOST "),
+            "127.*,LOCALHOST,127.0.0.1,::1"
+        );
+        let once = merge_loopback_no_proxy("*.local,127.*");
+        assert_eq!(merge_loopback_no_proxy(&once), once);
+    }
+
+    #[test]
+    fn atomic_settings_writers_preserve_unknown_keys_and_leave_no_temp_files() {
+        let dir = env::temp_dir().join(format!("dsh-linux-settings-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("data")).unwrap();
+        let layout = ProductLayout {
+            root: dir.clone(),
+            state_root: dir.clone(),
+            mode: "portable-folder",
+        };
+        fs::write(
+            settings_file(&layout),
+            "{\"futureKey\":\"preserve-me\",\"productUpdateCheckEnabled\":true}\n",
+        )
+        .unwrap();
+
+        let msg = serde_json::json!({
+            "closeBehavior": "exit",
+            "customUpdateMirror": "https://mirror.example.com/dsh",
+            "keepCacheInPortableFolder": true
+        });
+        save_launcher_preferences(&layout, &msg).unwrap();
+
+        let mut shell = read_shell_settings(&layout);
+        shell.install_update_at_next_start = true;
+        write_shell_settings(&layout, &shell).unwrap();
+
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(settings_file(&layout)).unwrap()).unwrap();
+        assert_eq!(saved["schemaVersion"], 2);
+        assert_eq!(saved["futureKey"], "preserve-me");
+        assert_eq!(saved["closeBehavior"], "exit");
+        assert_eq!(
+            saved["customUpdateMirror"],
+            "https://mirror.example.com/dsh/"
+        );
+        assert_eq!(saved["keepCacheInPortableFolder"], true);
+        assert_eq!(saved["installUpdateAtNextStart"], true);
+
+        let entries: Vec<_> = fs::read_dir(dir.join("data"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["launcher-settings.json"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

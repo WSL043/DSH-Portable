@@ -43,6 +43,17 @@ test('1.x migration maps 0.x launcher-settings.json to canonical schemaVersion 2
   const archived = JSON.parse(await readFile(result.legacyFile, 'utf8'))
   assert.equal(archived.legacy0x.preferredCore, '0.2.3-alpha.3')
   assert.equal(archived.legacy0x.keepCacheInPortableFolder, true)
+
+  // Unnormalized valid mirror gets canonical trailing slash; untrusted HTTP mirror is stripped & archived
+  const normDir = path.join(tempRoot, 'data-norm')
+  const normRes = await migrateZeroXLauncherSettings({ customUpdateMirror: 'https://mirror.example.com/sub' }, normDir)
+  assert.equal(normRes.migrated.customUpdateMirror, 'https://mirror.example.com/sub/')
+
+  const badDir = path.join(tempRoot, 'data-bad')
+  const badRes = await migrateZeroXLauncherSettings({ customUpdateMirror: 'http://evil.example/mitm' }, badDir)
+  assert.equal(badRes.migrated.customUpdateMirror, '')
+  const badArchived = JSON.parse(await readFile(badRes.legacyFile, 'utf8'))
+  assert.equal(badArchived.legacy0x.rejectedCustomUpdateMirror, 'http://evil.example/mitm')
 })
 
 test('1.x Launcher.cs + LauncherSettings.cs compile cleanly and enforce mirror, proxy, and multi-env invariants', { skip: process.platform !== 'win32' }, async t => {

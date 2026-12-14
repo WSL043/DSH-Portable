@@ -11,7 +11,7 @@ const DEFAULT_PORT = 3080
 const MAX_PORT = 3180
 export const DEFAULT_ENVIRONMENT_ID = 'default'
 const ENVIRONMENT_ID = /^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$/
-const WINDOWS_RESERVED_ENVIRONMENT_ID = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+const WINDOWS_RESERVED_ENVIRONMENT_ID = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
 
 export function normalizeEnvironmentId(value = DEFAULT_ENVIRONMENT_ID) {
   const normalized = String(value ?? '').trim().toLowerCase()

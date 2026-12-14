@@ -282,6 +282,7 @@ done
   command -v patchelf >/dev/null || { echo "Linux build requires patchelf" >&2; exit 1; }
   cargo fmt --all -- --check
   cargo metadata --locked --format-version 1 >/dev/null
+  cargo test --locked
   npm ci --no-audit --no-fund
   NO_STRIP=true npm exec -- tauri build --verbose --bundles appimage
 )

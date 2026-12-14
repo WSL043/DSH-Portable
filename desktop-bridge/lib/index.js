@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -92,12 +92,33 @@ function readJsonFile(filename) {
   try { return JSON.parse(readFileSync(filename, 'utf8')) } catch { return null }
 }
 
-function writeSettings(filename, settings) {
+const WINDOWS_RENAME_WAIT = new Int32Array(new SharedArrayBuffer(4))
+
+export function writeSettings(filename, settings) {
   mkdirSync(path.dirname(filename), { recursive: true })
-  const temporary = `${filename}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 })
-  try { copyFileSync(temporary, filename) }
-  finally { try { unlinkSync(temporary) } catch {} }
+  const temporary = `${filename}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
+  const fd = openSync(temporary, 'wx', 0o600)
+  try {
+    writeFileSync(fd, `${JSON.stringify(settings, null, 2)}\n`, 'utf8')
+    try { fsyncSync(fd) } catch {}
+  } finally {
+    try { closeSync(fd) } catch {}
+  }
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        renameSync(temporary, filename)
+        break
+      } catch (error) {
+        if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES'].includes(error?.code) || attempt >= 24) {
+          throw error
+        }
+        Atomics.wait(WINDOWS_RENAME_WAIT, 0, 0, 8)
+      }
+    }
+  } finally {
+    try { unlinkSync(temporary) } catch {}
+  }
 }
 
 export function buildPortableCliEnv(baseStateRoot, sourceEnv = process.env, { initialMirror = '', mirrorUpdatedInSession = false } = {}) {
@@ -149,9 +170,9 @@ export async function windowsNotificationAvailability() {
 }
 
 const ENVIRONMENT_ID = /^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$/
-const RESERVED_ENVIRONMENT_ID = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+const RESERVED_ENVIRONMENT_ID = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
 
-function validEnvironmentId(value) {
+export function validEnvironmentId(value) {
   return ENVIRONMENT_ID.test(String(value || '')) && !RESERVED_ENVIRONMENT_ID.test(String(value || ''))
 }
 

@@ -93,7 +93,17 @@ async function writeDataFileAtomicOnce(filename, bytes, temporaryName) {
   try {
     await handle.writeFile(bytes)
     await handle.close()
-    await rename(temporary, filename)
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rename(temporary, filename)
+        break
+      } catch (error) {
+        if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES'].includes(error?.code) || attempt >= 24) {
+          throw error
+        }
+        await new Promise(resolve => setTimeout(resolve, 8))
+      }
+    }
   } finally {
     await handle.close().catch(() => {})
     await rm(temporary, { force: true })
