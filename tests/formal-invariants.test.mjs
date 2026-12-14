@@ -121,6 +121,7 @@ test('Formal Invariant I6: 4-way cross-language mirror URL parity across adversa
     'http://localhost:9000/',
     'http://[::1]:7890/p',
     'http://[::1]/',
+    'http://[0:0:0:0:0:0:0:1]:7890/p',
     // Adversarial counterexamples & edge cases
     'https://mirror.example.com/?',
     'https://mirror.example.com/#',
@@ -138,6 +139,7 @@ test('Formal Invariant I6: 4-way cross-language mirror URL parity across adversa
     'http://[::ffff:127.0.0.1]:8080/',
     'https://mirror.example.com/has space/',
     'https://mirror.example.com/\tfoo/',
+    'https://mirror.example.com/\u0007bell/',
     'ftp://mirror.example.com/',
     'file:///C:/Windows/System32',
     'javascript:alert(1)',
@@ -358,7 +360,7 @@ test('Formal Invariant I6 (macOS Swift): DeepSeek-Herness.swift normalizedCustom
     'https://user:pass@mirror.example.com/', 'https://user@mirror.example.com/', 'http://evil.example.com/',
     'http://127.0.0.2:8080/', 'http://0.0.0.0:8080/', 'http://localhost.evil.com:8080/',
     'http://127.0.0.1.nip.io:8080/', 'http://[::ffff:127.0.0.1]:8080/', 'https://mirror.example.com/has space/',
-    'https://mirror.example.com/\tfoo/', 'ftp://mirror.example.com/', 'file:///C:/Windows/System32',
+    'https://mirror.example.com/\tfoo/', 'https://mirror.example.com/\u0007bell/', 'ftp://mirror.example.com/', 'file:///C:/Windows/System32',
     'javascript:alert(1)', 'not a url',
   ]
   const swiftSource = await readFile(path.join(projectRoot, 'launcher', 'macos', 'DeepSeek-Herness.swift'), 'utf8')

@@ -17,7 +17,7 @@ internal static class LauncherSettings {
     private static readonly object Sync = new object();
     private static readonly Regex EnvIdPattern = new Regex(@"^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex ReservedDevicePattern = new Regex(@"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex WhitespacePattern = new Regex(@"\s", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex WhitespaceOrControlPattern = new Regex(@"[\s\x00-\x1f\x7f]", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex AuthorityAtPattern = new Regex(@"^[a-z][a-z0-9+.-]*://[^/]*@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static string _cachedFile;
     private static long _cachedTicks = -1;
@@ -82,9 +82,9 @@ internal static class LauncherSettings {
             error = null;
             return true;
         }
-        if (WhitespacePattern.IsMatch(trimmed)) {
+        if (WhitespaceOrControlPattern.IsMatch(trimmed)) {
             normalized = String.Empty;
-            error = "Custom update mirror must not contain whitespace.";
+            error = "Custom update mirror must not contain whitespace or control characters.";
             return false;
         }
         if (trimmed.IndexOf('?') >= 0 || trimmed.IndexOf('#') >= 0 || AuthorityAtPattern.IsMatch(trimmed)) {
@@ -125,10 +125,7 @@ internal static class LauncherSettings {
     internal static bool TryNormalizeProxyUrl(string value, out string normalized) {
         string trimmed = (value ?? String.Empty).Trim();
         if (trimmed.Length == 0) { normalized = String.Empty; return true; }
-        if (WhitespacePattern.IsMatch(trimmed)) { normalized = String.Empty; return false; }
-        for (int i = 0; i < trimmed.Length; i++) {
-            if (trimmed[i] < 0x20 || trimmed[i] == 0x7f) { normalized = String.Empty; return false; }
-        }
+        if (WhitespaceOrControlPattern.IsMatch(trimmed)) { normalized = String.Empty; return false; }
         Uri parsed;
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out parsed)
             || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
@@ -149,11 +146,26 @@ internal static class LauncherSettings {
         }
     }
 
+    private static string ReadTextShared(string filename) {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                using (var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(stream, Encoding.UTF8)) {
+                    return reader.ReadToEnd();
+                }
+            } catch (IOException) {
+                if (attempt == 4) throw;
+                Thread.Sleep(15);
+            }
+        }
+        return String.Empty;
+    }
+
     internal static Dictionary<string, object> ReadRaw(string root) {
         string file = SettingsFilePath(root);
         if (!File.Exists(file)) return new Dictionary<string, object>(StringComparer.Ordinal);
         try {
-            var parsed = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file, Encoding.UTF8));
+            var parsed = Json.Deserialize<Dictionary<string, object>>(ReadTextShared(file));
             return parsed != null ? new Dictionary<string, object>(parsed, StringComparer.Ordinal) : new Dictionary<string, object>(StringComparer.Ordinal);
         } catch {
             return new Dictionary<string, object>(StringComparer.Ordinal);
@@ -257,8 +269,19 @@ internal static class LauncherSettings {
                             stream.Write(bytes, 0, bytes.Length);
                             stream.Flush(true);
                         }
-                        if (File.Exists(file)) File.Replace(temp, file, null);
-                        else File.Move(temp, file);
+                        for (int attempt = 0; attempt < 10; attempt++) {
+                            try {
+                                if (File.Exists(file)) File.Replace(temp, file, null);
+                                else File.Move(temp, file);
+                                break;
+                            } catch (IOException) {
+                                if (attempt == 9) throw;
+                                Thread.Sleep(20);
+                            } catch (UnauthorizedAccessException) {
+                                if (attempt == 9) throw;
+                                Thread.Sleep(20);
+                            }
+                        }
                     } finally {
                         try { if (File.Exists(temp)) File.Delete(temp); } catch { }
                     }

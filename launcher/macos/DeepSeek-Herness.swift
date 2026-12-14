@@ -174,45 +174,55 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     })();
     """
 
+    private let settingsLock = NSLock()
+
+    private func readLauncherSettingsUnlocked() -> [String: Any] {
+        guard let data = try? Data(contentsOf: launcherSettingsURL),
+              let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        return settings
+    }
+
+    private func readLauncherSettings() -> [String: Any] {
+        settingsLock.lock()
+        defer { settingsLock.unlock() }
+        return readLauncherSettingsUnlocked()
+    }
+
+    private func mutateLauncherSettings(_ mutate: (inout [String: Any]) -> Void) {
+        settingsLock.lock()
+        defer { settingsLock.unlock() }
+        var settings = readLauncherSettingsUnlocked()
+        settings["schemaVersion"] = 2
+        mutate(&settings)
+        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
+        try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
+        try? data.write(to: launcherSettingsURL, options: .atomic)
+    }
+
     private var updateCheckEnabled: Bool {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            let settings = readLauncherSettings()
             return settings["productUpdateCheckEnabled"] as? Bool
                 ?? settings["updateCheckEnabled"] as? Bool ?? false
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                settings = existing
+            mutateLauncherSettings { settings in
+                settings["updateCheckEnabled"] = newValue
+                settings["productUpdateCheckEnabled"] = newValue
             }
-            settings["schemaVersion"] = 2
-            settings["updateCheckEnabled"] = newValue
-            settings["productUpdateCheckEnabled"] = newValue
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
         }
     }
 
     private var installUpdateAtNextLaunch: Bool {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-            return settings["installUpdateAtNextLaunch"] as? Bool ?? false
+            return readLauncherSettings()["installUpdateAtNextLaunch"] as? Bool ?? false
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                settings = existing
+            mutateLauncherSettings { settings in
+                settings["installUpdateAtNextLaunch"] = newValue
             }
-            settings["schemaVersion"] = 2
-            settings["installUpdateAtNextLaunch"] = newValue
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
         }
     }
 
@@ -305,38 +315,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private var engineUpdateCheckEnabled: Bool {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            let settings = readLauncherSettings()
             return settings["engineUpdateCheckEnabled"] as? Bool
                 ?? settings["updateCheckEnabled"] as? Bool ?? false
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { settings = existing }
-            settings["schemaVersion"] = 2
-            settings["engineUpdateCheckEnabled"] = newValue
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
+            mutateLauncherSettings { settings in
+                settings["engineUpdateCheckEnabled"] = newValue
+            }
         }
     }
 
     private var pendingUpdateScope: String {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "product" }
-            return settings["pendingUpdateScope"] as? String == "engine" ? "engine" : "product"
+            return readLauncherSettings()["pendingUpdateScope"] as? String == "engine" ? "engine" : "product"
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { settings = existing }
-            settings["schemaVersion"] = 2
-            settings["pendingUpdateScope"] = newValue == "engine" ? "engine" : "product"
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
+            mutateLauncherSettings { settings in
+                settings["pendingUpdateScope"] = newValue == "engine" ? "engine" : "product"
+            }
         }
     }
 
@@ -855,25 +852,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     private func mergeLauncherPreferences(_ message: [String: Any]) {
-        var settings: [String: Any] = [:]
-        if let data = try? Data(contentsOf: launcherSettingsURL),
-           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { settings = existing }
-        settings["schemaVersion"] = 2
-        for key in ["productUpdateCheckEnabled", "engineUpdateCheckEnabled", "taskNotificationsEnabled", "closeBehavior"] {
-            if let value = message[key] { settings[key] = value }
+        mutateLauncherSettings { settings in
+            for key in ["productUpdateCheckEnabled", "engineUpdateCheckEnabled", "taskNotificationsEnabled", "keepCacheInPortableFolder"] {
+                if let flag = message[key] as? Bool { settings[key] = flag }
+            }
+            if message["productUpdateCheckEnabled"] as? Bool == nil,
+               let legacyFlag = message["updateCheckEnabled"] as? Bool {
+                settings["productUpdateCheckEnabled"] = legacyFlag
+            }
+            if let closeBehavior = message["closeBehavior"] as? String,
+               (closeBehavior == "tray" || closeBehavior == "exit") {
+                settings["closeBehavior"] = closeBehavior
+            }
+            if let mirrorValue = message["customUpdateMirror"],
+               let normalizedMirror = normalizedCustomUpdateMirror(mirrorValue) {
+                settings["customUpdateMirror"] = normalizedMirror
+            }
+            settings["updateChannel"] = "stable"
+            if let product = settings["productUpdateCheckEnabled"] as? Bool { settings["updateCheckEnabled"] = product }
         }
-        if let keepCache = message["keepCacheInPortableFolder"] as? Bool {
-            settings["keepCacheInPortableFolder"] = keepCache
-        }
-        if let mirrorValue = message["customUpdateMirror"],
-           let normalizedMirror = normalizedCustomUpdateMirror(mirrorValue) {
-            settings["customUpdateMirror"] = normalizedMirror
-        }
-        settings["updateChannel"] = "stable"
-        if let product = settings["productUpdateCheckEnabled"] as? Bool { settings["updateCheckEnabled"] = product }
-        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-        try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-        try? data.write(to: launcherSettingsURL, options: .atomic)
         refreshAutomaticUpdateMenuItem()
     }
 

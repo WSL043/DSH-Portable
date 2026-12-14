@@ -144,22 +144,12 @@ struct Components {
     platform: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug)]
 struct ShellSettings {
-    #[serde(
-        rename = "productUpdateCheckEnabled",
-        alias = "checkUpdatesAtStartup",
-        alias = "updateCheckEnabled",
-        default
-    )]
     product_update_check_enabled: bool,
-    #[serde(rename = "engineUpdateCheckEnabled", default)]
     engine_update_check_enabled: bool,
-    #[serde(rename = "installUpdateAtNextStart", default)]
     install_update_at_next_start: bool,
-    #[serde(rename = "pendingUpdateScope", default = "default_update_scope")]
     pending_update_scope: String,
-    #[serde(flatten)]
     extra: BTreeMap<String, Value>,
 }
 
@@ -478,23 +468,58 @@ fn settings_file(layout: &ProductLayout) -> PathBuf {
 fn read_shell_settings(layout: &ProductLayout) -> ShellSettings {
     let current = fs::read_to_string(settings_file(layout)).ok();
     let legacy = fs::read_to_string(layout.state_root.join("data/runtime/linux-shell.json")).ok();
-    let source = current.or(legacy);
-    let raw = source
-        .as_ref()
-        .and_then(|value| serde_json::from_str::<Value>(value).ok());
-    let mut settings: ShellSettings = source
-        .and_then(|value| serde_json::from_str(&value).ok())
-        .unwrap_or_default();
-    let object = raw.as_ref().and_then(Value::as_object);
-    if object.is_some_and(|value| !value.contains_key("engineUpdateCheckEnabled")) {
-        settings.engine_update_check_enabled = settings.product_update_check_enabled;
-    }
-    settings.pending_update_scope = if settings.pending_update_scope == "engine" {
-        "engine".to_owned()
-    } else {
-        "product".to_owned()
+    let Some(object) = current
+        .or(legacy)
+        .and_then(|source| serde_json::from_str::<Value>(&source).ok())
+        .and_then(|value| match value {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+    else {
+        return ShellSettings::default();
     };
-    settings
+    let legacy_check = object
+        .get("updateCheckEnabled")
+        .and_then(Value::as_bool)
+        .or_else(|| object.get("checkUpdatesAtStartup").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let product_update_check_enabled = object
+        .get("productUpdateCheckEnabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(legacy_check);
+    let engine_update_check_enabled = object
+        .get("engineUpdateCheckEnabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(product_update_check_enabled);
+    let install_update_at_next_start = object
+        .get("installUpdateAtNextStart")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let pending_update_scope =
+        if object.get("pendingUpdateScope").and_then(Value::as_str) == Some("engine") {
+            "engine".to_owned()
+        } else {
+            "product".to_owned()
+        };
+    let mut extra = BTreeMap::new();
+    for (key, value) in object {
+        if !matches!(
+            key.as_str(),
+            "productUpdateCheckEnabled"
+                | "engineUpdateCheckEnabled"
+                | "installUpdateAtNextStart"
+                | "pendingUpdateScope"
+        ) {
+            extra.insert(key, value);
+        }
+    }
+    ShellSettings {
+        product_update_check_enabled,
+        engine_update_check_enabled,
+        install_update_at_next_start,
+        pending_update_scope,
+        extra,
+    }
 }
 
 fn write_settings_bytes_atomic(filename: &Path, payload: &[u8]) -> io::Result<()> {
@@ -529,12 +554,43 @@ fn write_shell_settings(layout: &ProductLayout, settings: &ShellSettings) -> io:
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let filename = settings_file(layout);
-    let mut serialized = serde_json::to_value(settings)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if let Some(object) = serialized.as_object_mut() {
-        object.insert("schemaVersion".to_owned(), Value::from(2));
+    let mut map = fs::read_to_string(&filename)
+        .ok()
+        .and_then(|source| serde_json::from_str::<Value>(&source).ok())
+        .and_then(|value| match value {
+            Value::Object(existing) => Some(existing),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for (key, value) in &settings.extra {
+        map.entry(key.clone()).or_insert_with(|| value.clone());
     }
-    let mut bytes = serde_json::to_vec_pretty(&serialized)
+    map.insert("schemaVersion".to_owned(), Value::from(2));
+    map.insert(
+        "productUpdateCheckEnabled".to_owned(),
+        Value::Bool(settings.product_update_check_enabled),
+    );
+    map.insert(
+        "updateCheckEnabled".to_owned(),
+        Value::Bool(settings.product_update_check_enabled),
+    );
+    map.insert(
+        "engineUpdateCheckEnabled".to_owned(),
+        Value::Bool(settings.engine_update_check_enabled),
+    );
+    map.insert(
+        "installUpdateAtNextStart".to_owned(),
+        Value::Bool(settings.install_update_at_next_start),
+    );
+    map.insert(
+        "pendingUpdateScope".to_owned(),
+        Value::String(if settings.pending_update_scope == "engine" {
+            "engine".to_owned()
+        } else {
+            "product".to_owned()
+        }),
+    );
+    let mut bytes = serde_json::to_vec_pretty(&Value::Object(map))
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     bytes.push(b'\n');
     write_settings_bytes_atomic(&filename, &bytes)
@@ -907,11 +963,32 @@ fn save_launcher_preferences(layout: &ProductLayout, message: &Value) -> Result<
         "productUpdateCheckEnabled",
         "engineUpdateCheckEnabled",
         "taskNotificationsEnabled",
-        "closeBehavior",
     ] {
-        if let Some(field) = message.get(key) {
-            object.insert(key.to_owned(), field.clone());
+        if let Some(flag) = message.get(key).and_then(Value::as_bool) {
+            object.insert(key.to_owned(), Value::Bool(flag));
         }
+    }
+    if message
+        .get("productUpdateCheckEnabled")
+        .and_then(Value::as_bool)
+        .is_none()
+    {
+        if let Some(legacy_flag) = message.get("updateCheckEnabled").and_then(Value::as_bool) {
+            object.insert(
+                "productUpdateCheckEnabled".to_owned(),
+                Value::Bool(legacy_flag),
+            );
+        }
+    }
+    if let Some(close_behavior) = message
+        .get("closeBehavior")
+        .and_then(Value::as_str)
+        .filter(|value| matches!(*value, "tray" | "exit"))
+    {
+        object.insert(
+            "closeBehavior".to_owned(),
+            Value::String(close_behavior.to_owned()),
+        );
     }
     if let Some(keep_cache) = message
         .get("keepCacheInPortableFolder")
@@ -1784,7 +1861,15 @@ mod tests {
         });
         save_launcher_preferences(&layout, &msg).unwrap();
 
+        let malformed = serde_json::json!({
+            "productUpdateCheckEnabled": "not-a-bool",
+            "closeBehavior": "invalid-mode",
+            "customUpdateMirror": "http://evil.example.com/"
+        });
+        save_launcher_preferences(&layout, &malformed).unwrap();
+
         let mut shell = read_shell_settings(&layout);
+        assert!(shell.product_update_check_enabled);
         shell.install_update_at_next_start = true;
         write_shell_settings(&layout, &shell).unwrap();
 

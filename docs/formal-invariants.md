@@ -1,6 +1,6 @@
 # Formal Implicit Invariants, Proofs, and Counterexample Ledger (`0.x` & `1.x`)
 
-This document enumerates the **implicit safety, consistency, and security invariants** governing `DSH-Portable` (`0.x` and `1.x`), presents proof arguments or finite-state model-checking verification (implemented in [`tests/formal-invariants.test.mjs`](../tests/formal-invariants.test.mjs)), and records **7 real counterexamples** uncovered in production code and eliminated in this sprint.
+This document enumerates the **implicit safety, consistency, and security invariants** governing `DSH-Portable` (`0.x` and `1.x`), presents proof arguments or finite-state model-checking verification (implemented in [`tests/formal-invariants.test.mjs`](../tests/formal-invariants.test.mjs)), and records **14 real counterexamples** uncovered in production code and eliminated across `0.x` and `1.x`.
 
 ---
 
@@ -20,6 +20,8 @@ This document enumerates the **implicit safety, consistency, and security invari
 | **CE-10** | `0.x` Linux `launcher/linux/src/main.rs:284` & macOS `launcher/macos/DeepSeek-Herness.swift:762` | **I6 (6-Way Cross-Platform Mirror URL Parity)** | `https://@mirror.example.com/` accepted on Linux & macOS; `https://mirror.example.com/?` normalized to `"https://mirror.example.com/?/"` on macOS | Rust `Url::parse` and Swift `URLComponents` report empty user/query for bare `@`/`?`. Unified all 6 implementations (2× JS, 2× C#, Rust, Swift) and added `cargo test` + `swiftc` CI parity checks. |
 | **CE-11** | `0.x` macOS `launcher/macos/DeepSeek-Herness.swift:1009` | **Process Supervision Liveness (No Pipe Deadlock)** | Child CLI emitting >64 KiB on `stderr` deadlocked `runCLI` waiting for `stdout` EOF | Drained `stderr` concurrently on `DispatchQueue.global` via `DispatchGroup` before `waitUntilExit()`, and merged `127.0.0.1,localhost,::1` into `no_proxy`/`NO_PROXY`. |
 | **CE-12** | `1.x` `experiments/official-payload/import-native-data.mjs:35` | **I5 & I6 (`0.x -> 1.x` Migration Trust Boundary)** | `migrateZeroXLauncherSettings({ customUpdateMirror: 'http://evil.example/' })` wrote unvalidated HTTP mirror into `1.x` `launcher-settings.json` | Validated/normalized `customUpdateMirror` via `normalizeCustomUpdateMirror`, archived rejected raw mirrors into `legacy-0x-settings.json`, and committed via `writeDataFileAtomic`. |
+| **CE-13** | `0.x` Linux `launcher/linux/src/main.rs:148` (`ShellSettings` `serde` alias collision) | **I5 (Settings Preservation Across Native & Bridge Writers)** | Whenever `save_launcher_preferences` or `desktop-bridge` wrote both `"productUpdateCheckEnabled"` and `"updateCheckEnabled"`, `serde_json::from_str::<ShellSettings>` failed with `duplicate field productUpdateCheckEnabled`, falling back to `ShellSettings::default()` and wiping all custom settings (`customUpdateMirror`, `keepCacheInPortableFolder`, `closeBehavior`) on the next `write_shell_settings` | Replaced `serde` `alias + flatten` deserialization with explicit `Value::Object` parsing and atomic read-merge-write in `read_shell_settings` / `write_shell_settings` (caught by the new `cargo test` suite on Linux CI). |
+| **CE-14** | `0.x` Linux `save_launcher_preferences`, macOS `DeepSeek-Herness.swift` & `1.x` `LauncherSettings.cs` | **I5 & I6 (Cross-Thread Settings Serialization, Type Validation & Control-Char Parity)** | (a) macOS `installUpdateAtNextLaunch = false` (background thread) raced unlocked with `mergeLauncherPreferences` (main thread) and both Linux/macOS accepted untyped JSON values for boolean/`closeBehavior` preferences; (b) `1.x` `LauncherSettings.cs` opened `launcher-settings.json` without `FileShare.ReadWrite | FileShare.Delete` or `File.Replace` retry; (c) JS & C# mirror normalizers accepted ASCII C0/DEL control bytes (`\x07`) that Rust & Swift rejected | Added `NSLock` + typed validation in Swift and Rust, shared-read + bounded `File.Replace` retry in `1.x` `LauncherSettings.cs`, and unified `/[\s\x00-\x1f\x7f]/` rejection across all 6 implementations. |
 
 ---
 
@@ -55,11 +57,13 @@ This document enumerates the **implicit safety, consistency, and security invari
 - **Statement**: For any existing settings document $S$ containing arbitrary unknown keys $K_{\text{ext}}$, updating a subset of keys $K_{\text{upd}}$ disjoint from $K_{\text{ext}}$ yields $S'$ such that $\forall k \in K_{\text{ext}}, S'[k] = S[k]$, and `baseStateRoot` is invariant across all named environments (`environments/<id>` -> `<baseStateRoot>`).
 
 ### I6 — Cross-Language Mirror URL Trust Boundary Parity
-- **Statement**: Across an exhaustive adversarial corpus $\mathcal{U}$ (valid HTTPS, loopback IPv4/IPv6 HTTP, non-loopback HTTP, shorthand/hex/mapped IPv6, userinfo, empty `@`, bare `?`/`#`, whitespace, control characters, non-HTTP schemes), all four implementations:
+- **Statement**: Across an exhaustive adversarial corpus $\mathcal{U}$ (valid HTTPS, loopback IPv4/IPv6 HTTP, non-loopback HTTP, shorthand/hex/mapped IPv6, userinfo, empty `@`, bare `?`/`#`, whitespace, control characters, non-HTTP schemes), all six implementations:
   1. `0.x` JS `launcher/update-mirrors.mjs`
   2. `0.x` JS `desktop-bridge/lib/index.js`
   3. `0.x` C# `launcher/windows/PortableSettingsStore.cs`
   4. `1.x` C# `experiments/official-payload/LauncherSettings.cs`
+  5. `0.x` Rust `launcher/linux/src/main.rs`
+  6. `0.x` Swift `launcher/macos/DeepSeek-Herness.swift`
   produce **identical accept/reject decisions and identical canonical output strings**.
 
 ### I7 — `1.x` Byte-Boundary & Official Installer Identity Invariant
