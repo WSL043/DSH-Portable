@@ -29,6 +29,9 @@ const PORTABLE_DATA_NAME: &str = "DSH-Portable-data";
 const AUTH_RECOVERY_SCRIPT: &str = include_str!("../auth-recovery.js");
 const AUTH_RECOVERY_TEST_ENV: &str = "DSH_PORTABLE_TEST_AUTH_RECOVERY";
 const AUTH_RECOVERY_TEST_MARKER: &str = "DSH_AUTH_RECOVERY_TEST_PASSED";
+const READY_PROBE_TEST_ENV: &str = "DSH_PORTABLE_TEST_READY_PROBE";
+const READY_PROBE_TEST_MARKER: &str = "DSH_WORKSPACE_READY_PROBE_PASSED";
+const LOOPBACK_PROXY_BYPASS: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 static LAYOUT: OnceLock<ProductLayout> = OnceLock::new();
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static UPDATE_PROMPT_OPEN: AtomicBool = AtomicBool::new(false);
@@ -90,7 +93,39 @@ fn build_initialization_script() -> String {
     } else {
         ""
     };
-    format!("{NATIVE_BRIDGE_SCRIPT}\n{test_flag}\n{AUTH_RECOVERY_SCRIPT}")
+    let probe_flag = if ready_probe_test_enabled() {
+        "globalThis.__DSH_PORTABLE_TEST_READY_PROBE__ = true;"
+    } else {
+        ""
+    };
+    format!("{NATIVE_BRIDGE_SCRIPT}\n{test_flag}\n{probe_flag}\n{AUTH_RECOVERY_SCRIPT}")
+}
+
+/// WebKitGTK resolves proxies from the environment (libproxy) and does not treat the loopback
+/// workspace as local: with `http_proxy` set and a `no_proxy` such as `127.*` (WSL/Clash style), the
+/// first navigation to `http://127.0.0.1:<port>` is sent to the proxy and never loads (#286).
+fn merge_loopback_no_proxy(current: &str) -> String {
+    let mut entries: Vec<String> = current
+        .split(',')
+        .map(|entry| entry.trim().to_owned())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    for host in LOOPBACK_PROXY_BYPASS {
+        if !entries.iter().any(|entry| entry.eq_ignore_ascii_case(host)) {
+            entries.push(host.to_owned());
+        }
+    }
+    entries.join(",")
+}
+
+fn ensure_loopback_proxy_bypass() {
+    for key in ["no_proxy", "NO_PROXY"] {
+        let current = env::var(key).unwrap_or_default();
+        let merged = merge_loopback_no_proxy(&current);
+        if merged != current {
+            env::set_var(key, merged);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -749,6 +784,10 @@ fn auth_recovery_test_enabled() -> bool {
     env::var(AUTH_RECOVERY_TEST_ENV).ok().as_deref() == Some("1")
 }
 
+fn ready_probe_test_enabled() -> bool {
+    env::var(READY_PROBE_TEST_ENV).ok().as_deref() == Some("1")
+}
+
 fn auth_recovery_test_url(mut url: Url) -> Url {
     if auth_recovery_test_enabled() {
         url.set_path("/");
@@ -1086,6 +1125,10 @@ async fn portable_host_message(
             if auth_recovery_test_enabled() {
                 let mut stdout = io::stdout().lock();
                 let _ = writeln!(stdout, "{AUTH_RECOVERY_TEST_MARKER}");
+                let _ = stdout.flush();
+            } else if ready_probe_test_enabled() {
+                let mut stdout = io::stdout().lock();
+                let _ = writeln!(stdout, "{READY_PROBE_TEST_MARKER}");
                 let _ = stdout.flush();
             }
             Ok(None)
@@ -1500,6 +1543,8 @@ fn run_dsh_passthrough(layout: &ProductLayout, args: &[String]) -> i32 {
 }
 
 fn main() {
+    // Must run before any thread (Tauri, WebKit network process, portable CLI children) starts.
+    ensure_loopback_proxy_bypass();
     let args: Vec<String> = env::args().skip(1).collect();
     let direct_mode = args
         .first()

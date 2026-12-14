@@ -19,6 +19,29 @@ cleanup() {
 trap cleanup EXIT
 
 [[ -x "$LAUNCHER" ]] || { echo "Linux native launcher is missing: $LAUNCHER" >&2; exit 1; }
+
+# Phase 1 (#286): a normal first launch must reach the real workspace without any click, even when the
+# desktop exports an unreachable HTTP proxy whose no_proxy only lists glob patterns such as 127.*.
+PROBE_LOG="$(mktemp "${TMPDIR:-/tmp}/dsh-linux-ready-probe.XXXXXX.log")"
+env DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_READY_PROBE=1 \
+  http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
+  no_proxy='127.*,localhost' NO_PROXY='127.*,localhost' \
+  "$LAUNCHER" >"$PROBE_LOG" 2>&1 &
+PID=$!
+probe_deadline=$((SECONDS + 120))
+while (( SECONDS < probe_deadline )); do
+  kill -0 "$PID" >/dev/null 2>&1 || { cat "$PROBE_LOG" >&2; echo 'native Linux host exited during the first-launch probe' >&2; exit 1; }
+  if grep -Fq 'DSH_WORKSPACE_READY_PROBE_PASSED' "$PROBE_LOG"; then break; fi
+  sleep 0.25
+done
+grep -Fq 'DSH_WORKSPACE_READY_PROBE_PASSED' "$PROBE_LOG" || { cat "$PROBE_LOG" >&2; echo 'first launch did not reach the workspace without user action' >&2; exit 1; }
+"$NODE" "$CLI" stop --json >/dev/null 2>&1 || true
+kill -TERM "$PID" >/dev/null 2>&1 || true
+wait "$PID" >/dev/null 2>&1 || true
+PID=''
+rm -f "$PROBE_LOG"
+
+# Phase 2: a stale token still recovers through the reconnect screen without replacing the backend.
 DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_AUTH_RECOVERY=1 "$LAUNCHER" >"$LOG" 2>&1 &
 PID=$!
 
