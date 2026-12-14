@@ -16,7 +16,7 @@ internal static class LauncherSettings {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly object Sync = new object();
     private static readonly Regex EnvIdPattern = new Regex(@"^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex ReservedDevicePattern = new Regex(@"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex ReservedDevicePattern = new Regex(@"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex WhitespacePattern = new Regex(@"\s", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex AuthorityAtPattern = new Regex(@"^[a-z][a-z0-9+.-]*://[^/]*@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static string _cachedFile;
@@ -125,6 +125,10 @@ internal static class LauncherSettings {
     internal static bool TryNormalizeProxyUrl(string value, out string normalized) {
         string trimmed = (value ?? String.Empty).Trim();
         if (trimmed.Length == 0) { normalized = String.Empty; return true; }
+        if (WhitespacePattern.IsMatch(trimmed)) { normalized = String.Empty; return false; }
+        for (int i = 0; i < trimmed.Length; i++) {
+            if (trimmed[i] < 0x20 || trimmed[i] == 0x7f) { normalized = String.Empty; return false; }
+        }
         Uri parsed;
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out parsed)
             || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
@@ -203,6 +207,10 @@ internal static class LauncherSettings {
         if (raw.TryGetValue("customUpdateMirror", out val) && val is string) {
             string norm, err;
             if (TryNormalizeMirrorUrl((string)val, out norm, out err)) snap.CustomUpdateMirror = norm;
+        }
+        if (raw.TryGetValue("updateChannel", out val) && val is string) {
+            string ch = ((string)val).Trim().ToLowerInvariant();
+            if (ch == "stable" || ch == "nightly") snap.UpdateChannel = ch;
         }
         if (raw.TryGetValue("updateCheckEnabled", out val) && val is bool)
             snap.UpdateCheckEnabled = (bool)val;
