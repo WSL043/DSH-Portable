@@ -47,13 +47,13 @@ function isLoopbackHost(hostname) {
 export function normalizeCustomUpdateMirror(value) {
   const trimmed = String(value ?? '').trim()
   if (!trimmed) return ''
-  if (/[\s\x00-\x1f\x7f]/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace or control characters.')
-  if (/[?#]/.test(trimmed) || /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(trimmed)) {
-    throw new Error('Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.')
-  }
   let parsed
   try { parsed = new URL(trimmed) } catch {
     throw new Error('Custom update mirror must be a valid HTTPS URL.')
+  }
+  if (/[\s\x00-\x1f\x7f]/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace or control characters.')
+  if (/[?#]/.test(trimmed) || /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(trimmed)) {
+    throw new Error('Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.')
   }
   const protocolAllowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname))
   if (!protocolAllowed || parsed.username || parsed.password || parsed.search || parsed.hash) {
