@@ -14,7 +14,8 @@ BACKEND_PID=''
 cleanup() {
   "$NODE" "$CLI" stop --json >/dev/null 2>&1 || true
   if [[ -n "$PID" ]]; then kill "$PID" >/dev/null 2>&1 || true; fi
-  rm -f "$LOG" "$COOKIE_JAR" "$RESPONSE_BODY"
+  rm -f "$LOG" "$COOKIE_JAR" "$RESPONSE_BODY" "${PROBE_LOG:-}"
+  rm -rf "${PROBE_WEB_DATA:-}" "${RECOVERY_WEB_DATA:-}"
 }
 trap cleanup EXIT
 
@@ -23,7 +24,10 @@ trap cleanup EXIT
 # Phase 1 (#286): a normal first launch must reach the real workspace without any click, even when the
 # desktop exports an unreachable HTTP proxy whose no_proxy only lists glob patterns such as 127.*.
 PROBE_LOG="$(mktemp "${TMPDIR:-/tmp}/dsh-linux-ready-probe.XXXXXX.log")"
-env DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_READY_PROBE=1 \
+# Each phase gets its own WebKit profile (cookies live under XDG_DATA_HOME), so neither inherits auth from the other.
+PROBE_WEB_DATA="$(mktemp -d "${TMPDIR:-/tmp}/dsh-linux-probe-web.XXXXXX")"
+RECOVERY_WEB_DATA="$(mktemp -d "${TMPDIR:-/tmp}/dsh-linux-recovery-web.XXXXXX")"
+env XDG_DATA_HOME="$PROBE_WEB_DATA" DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_READY_PROBE=1 \
   http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
   no_proxy='127.*,localhost' NO_PROXY='127.*,localhost' \
   "$LAUNCHER" >"$PROBE_LOG" 2>&1 &
@@ -42,7 +46,7 @@ PID=''
 rm -f "$PROBE_LOG"
 
 # Phase 2: a stale token still recovers through the reconnect screen without replacing the backend.
-DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_AUTH_RECOVERY=1 "$LAUNCHER" >"$LOG" 2>&1 &
+XDG_DATA_HOME="$RECOVERY_WEB_DATA" DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_AUTH_RECOVERY=1 "$LAUNCHER" >"$LOG" 2>&1 &
 PID=$!
 
 deadline=$((SECONDS + 90))

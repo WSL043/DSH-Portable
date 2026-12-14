@@ -534,5 +534,7 @@ test('Linux host bypasses desktop proxies for the loopback workspace and smokes 
   assert.match(smoke, /http_proxy=http:\/\/127\.0\.0\.1:9/)
   assert.match(smoke, /no_proxy='127\.\*,localhost'/)
   assert.match(smoke, /DSH_WORKSPACE_READY_PROBE_PASSED/)
+  assert.match(smoke, /env XDG_DATA_HOME="\$PROBE_WEB_DATA"/, 'first-launch probe uses a fresh WebKit profile')
+  assert.match(smoke, /XDG_DATA_HOME="\$RECOVERY_WEB_DATA" DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_AUTH_RECOVERY=1/, 'stale-token phase does not inherit the probe cookie')
   assert.ok(smoke.indexOf('DSH_WORKSPACE_READY_PROBE_PASSED') < smoke.indexOf('DSH_PORTABLE_TEST_AUTH_RECOVERY=1'), 'click-free probe runs before the stale-token phase')
 })
