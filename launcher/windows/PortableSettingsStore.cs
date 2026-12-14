@@ -80,10 +80,10 @@ namespace DshPortable
                 error = null;
                 return true;
             }
-            if (Regex.IsMatch(trimmed, "\\s", RegexOptions.CultureInvariant))
+            if (Regex.IsMatch(trimmed, "[\\s\\x00-\\x1f\\x7f]", RegexOptions.CultureInvariant))
             {
                 normalized = String.Empty;
-                error = "Custom update mirror must not contain whitespace.";
+                error = "Custom update mirror must not contain whitespace or control characters.";
                 return false;
             }
             if (trimmed.IndexOf('?') >= 0 || trimmed.IndexOf('#') >= 0

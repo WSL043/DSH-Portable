@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import test from 'node:test'
 
-import { normalizeCustomUpdateMirror as bridgeNormalizeMirror } from '../desktop-bridge/lib/index.js'
+import { Worker } from 'node:worker_threads'
+
+import { normalizeCustomUpdateMirror as bridgeNormalizeMirror, validEnvironmentId, writeSettings } from '../desktop-bridge/lib/index.js'
+import { writeDataFileAtomic } from '../launcher/data-paths.mjs'
+import { normalizeEnvironmentId } from '../launcher/portable-core.mjs'
 import { normalizeCustomUpdateMirror as coreNormalizeMirror } from '../launcher/update-mirrors.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -117,6 +121,7 @@ test('Formal Invariant I6: 4-way cross-language mirror URL parity across adversa
     'http://localhost:9000/',
     'http://[::1]:7890/p',
     'http://[::1]/',
+    'http://[0:0:0:0:0:0:0:1]:7890/p',
     // Adversarial counterexamples & edge cases
     'https://mirror.example.com/?',
     'https://mirror.example.com/#',
@@ -134,6 +139,7 @@ test('Formal Invariant I6: 4-way cross-language mirror URL parity across adversa
     'http://[::ffff:127.0.0.1]:8080/',
     'https://mirror.example.com/has space/',
     'https://mirror.example.com/\tfoo/',
+    'https://mirror.example.com/\u0007bell/',
     'ftp://mirror.example.com/',
     'file:///C:/Windows/System32',
     'javascript:alert(1)',
@@ -261,4 +267,139 @@ Write-Output 'PS_INVARIANTS_OK'
     timeout: 30000,
   })
   assert.equal(stdout.trim(), 'PS_INVARIANTS_OK')
+})
+
+// I3 (CE-8): 0.x portable-core.mjs and desktop-bridge/lib/index.js agree on all valid and adversarial
+// environment IDs, including Windows reserved device names with extensions (con.txt, nul.1, com1.work).
+test('Formal Invariant I3: 0.x core and desktop-bridge environment ID validators agree and reject Windows reserved devices with extensions', () => {
+  const validIds = ['default', 'a', '0', 'ab', 'research-1', 'env.v2_test', 'a'.repeat(32)]
+  const invalidIds = [
+    '', '   ', 'a'.repeat(33), '-leading', 'trailing-', '.dotstart', 'dotend.', '_under', 'under_',
+    'con', 'prn', 'aux', 'nul', 'com1', 'com9', 'lpt1', 'lpt9',
+    'con.txt', 'con.1', 'nul.env', 'prn.a', 'aux.b', 'com1.work', 'lpt9.test',
+    '../escape', 'a/b', 'a\\b', 'has space', 'tab\tid', 'null\x00id', 'UPPER',
+  ]
+
+  for (const id of validIds) {
+    assert.equal(normalizeEnvironmentId(id), id, `portable-core should accept ${id}`)
+    assert.equal(validEnvironmentId(id), true, `desktop-bridge should accept ${id}`)
+  }
+  for (const id of invalidIds) {
+    assert.equal(validEnvironmentId(id), false, `desktop-bridge should reject ${JSON.stringify(id)}`)
+    if (id.trim().toLowerCase() !== id || !validIds.includes(id.trim().toLowerCase())) {
+      if (id !== 'UPPER') {
+        assert.throws(() => normalizeEnvironmentId(id), /Portable environment/, `portable-core should reject ${JSON.stringify(id)}`)
+      }
+    }
+  }
+})
+
+// I5 (CE-9): desktop-bridge writeSettings & writeDataFileAtomic commit atomically under concurrent reader threads
+// without truncation, EPERM sharing failure, or temp residue.
+test('Formal Invariant I5: writeSettings and writeDataFileAtomic remain atomic under 4 concurrent reader threads without temp residue', async (t) => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-formal-atomic-settings-'))
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+  const settingsFile = path.join(tempRoot, 'data', 'launcher-settings.json')
+  writeSettings(settingsFile, { schemaVersion: 2, iteration: 0, unknownKey: 'preserved' })
+
+  const readerScript = `
+    import { parentPort, workerData } from 'node:worker_threads';
+    import { readFileSync } from 'node:fs';
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    let reads = 0, corrupt = 0;
+    const end = Date.now() + 800;
+    while (Date.now() < end) {
+      try {
+        const parsed = JSON.parse(readFileSync(workerData.file, 'utf8'));
+        if (parsed.schemaVersion !== 2 || parsed.unknownKey !== 'preserved') corrupt += 1;
+        reads += 1;
+      } catch (err) {
+        if (!['EBUSY', 'EPERM', 'ENOENT'].includes(err?.code)) corrupt += 1;
+      }
+      Atomics.wait(wait, 0, 0, 2);
+    }
+    parentPort.postMessage({ reads, corrupt });
+  `
+  const readers = Array.from({ length: 4 }, () => new Promise((resolve, reject) => {
+    const worker = new Worker(readerScript, { eval: true, inputType: 'module', workerData: { file: settingsFile } })
+    worker.once('message', resolve)
+    worker.once('error', reject)
+  }))
+
+  for (let i = 1; i <= 60; i += 1) {
+    const payload = {
+      schemaVersion: 2,
+      iteration: i,
+      padding: i % 2 === 0 ? 'x'.repeat(3000) : 's',
+      unknownKey: 'preserved',
+    }
+    if (i % 2 === 0) writeSettings(settingsFile, payload)
+    else await writeDataFileAtomic(settingsFile, Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, 'utf8'))
+  }
+  const readerStats = await Promise.all(readers)
+  for (const stat of readerStats) {
+    assert.equal(stat.corrupt, 0, `Concurrent reader observed corrupt/truncated JSON: ${JSON.stringify(stat)}`)
+    assert.ok(stat.reads > 0)
+  }
+  const finalDoc = JSON.parse(await readFile(settingsFile, 'utf8'))
+  assert.equal(finalDoc.iteration, 60)
+  assert.equal(finalDoc.unknownKey, 'preserved')
+  const files = await readdir(path.join(tempRoot, 'data'))
+  assert.deepEqual(files, ['launcher-settings.json'])
+})
+
+// I6 macOS Swift Parity (CE-10): compile and test DeepSeek-Herness.swift mirror normalizer against JS on macOS runners.
+test('Formal Invariant I6 (macOS Swift): DeepSeek-Herness.swift normalizedCustomUpdateMirror matches JS across adversarial corpus', { skip: process.platform !== 'darwin' }, async (t) => {
+  const corpus = [
+    '', '   ',
+    'https://mirror.example.com', 'https://mirror.example.com/', 'https://mirror.example.com/sub/path',
+    'https://mirror.example.com:8443/prefix/', 'http://127.0.0.1:8080', 'http://127.0.0.1:8080/m',
+    'http://localhost:9000/', 'http://[::1]:7890/p', 'http://[::1]/', 'http://[0:0:0:0:0:0:0:1]:7890/p',
+    'https://mirror.example.com/?', 'https://mirror.example.com/#', 'https://mirror.example.com/?a=1',
+    'https://mirror.example.com/#frag', 'https://@mirror.example.com/', 'https://:@mirror.example.com/',
+    'https://user:pass@mirror.example.com/', 'https://user@mirror.example.com/', 'http://evil.example.com/',
+    'http://127.0.0.2:8080/', 'http://0.0.0.0:8080/', 'http://localhost.evil.com:8080/',
+    'http://127.0.0.1.nip.io:8080/', 'http://[::ffff:127.0.0.1]:8080/', 'https://mirror.example.com/has space/',
+    'https://mirror.example.com/\tfoo/', 'https://mirror.example.com/\u0007bell/', 'ftp://mirror.example.com/', 'file:///C:/Windows/System32',
+    'javascript:alert(1)', 'not a url',
+  ]
+  const swiftSource = await readFile(path.join(projectRoot, 'launcher', 'macos', 'DeepSeek-Herness.swift'), 'utf8')
+  const startIdx = swiftSource.indexOf('private static func hasAuthorityAt(')
+  const endIdx = swiftSource.indexOf('private func mergeLauncherPreferences(')
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'Could not locate Swift mirror normalizer block')
+  const extracted = swiftSource.slice(startIdx, endIdx)
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-swift-parity-'))
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+  const harnessSwift = path.join(tempRoot, 'parity.swift')
+  const harnessBin = path.join(tempRoot, 'parity')
+  const corpusFile = path.join(tempRoot, 'corpus.json')
+  await writeFile(corpusFile, JSON.stringify(corpus), 'utf8')
+  await writeFile(harnessSwift, `import Foundation
+final class Harness {
+${extracted}
+}
+let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+let inputs = try JSONSerialization.jsonObject(with: data) as! [String]
+let h = Harness()
+var out: [[String: Any]] = []
+for raw in inputs {
+  if let norm = h.normalizedCustomUpdateMirror(raw) {
+    out.append(["ok": true, "value": norm])
+  } else {
+    out.append(["ok": false, "value": ""])
+  }
+}
+let encoded = try JSONSerialization.data(withJSONObject: out)
+print(String(data: encoded, encoding: .utf8)!)
+`, 'utf8')
+  await execFileAsync('swiftc', ['-O', harnessSwift, '-o', harnessBin], { timeout: 60000 })
+  const { stdout } = await execFileAsync(harnessBin, [corpusFile], { timeout: 30000 })
+  const swiftResults = JSON.parse(stdout.trim())
+  for (let i = 0; i < corpus.length; i += 1) {
+    let jsResult
+    try { jsResult = { ok: true, value: coreNormalizeMirror(corpus[i]) } }
+    catch { jsResult = { ok: false, value: '' } }
+    assert.deepEqual(swiftResults[i], jsResult, `Swift vs JS mirror parity drift on ${JSON.stringify(corpus[i])}`)
+  }
 })

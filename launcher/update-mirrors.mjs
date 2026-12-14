@@ -34,7 +34,7 @@ export function normalizeCustomUpdateMirror(value) {
   try { parsed = new URL(trimmed) } catch {
     throw new Error('Custom update mirror must be a valid HTTPS URL.')
   }
-  if (/\s/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace.')
+  if (/[\s\x00-\x1f\x7f]/.test(trimmed)) throw new Error('Custom update mirror must not contain whitespace or control characters.')
   if (/[?#]/.test(trimmed) || /^[a-z][a-z0-9+.-]*:\/\/[^/]*@/i.test(trimmed)) {
     throw new Error('Custom update mirror must be an HTTPS or loopback HTTP URL without credentials or query parameters.')
   }

@@ -174,45 +174,55 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     })();
     """
 
+    private let settingsLock = NSLock()
+
+    private func readLauncherSettingsUnlocked() -> [String: Any] {
+        guard let data = try? Data(contentsOf: launcherSettingsURL),
+              let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        return settings
+    }
+
+    private func readLauncherSettings() -> [String: Any] {
+        settingsLock.lock()
+        defer { settingsLock.unlock() }
+        return readLauncherSettingsUnlocked()
+    }
+
+    private func mutateLauncherSettings(_ mutate: (inout [String: Any]) -> Void) {
+        settingsLock.lock()
+        defer { settingsLock.unlock() }
+        var settings = readLauncherSettingsUnlocked()
+        settings["schemaVersion"] = 2
+        mutate(&settings)
+        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
+        try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
+        try? data.write(to: launcherSettingsURL, options: .atomic)
+    }
+
     private var updateCheckEnabled: Bool {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            let settings = readLauncherSettings()
             return settings["productUpdateCheckEnabled"] as? Bool
                 ?? settings["updateCheckEnabled"] as? Bool ?? false
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                settings = existing
+            mutateLauncherSettings { settings in
+                settings["updateCheckEnabled"] = newValue
+                settings["productUpdateCheckEnabled"] = newValue
             }
-            settings["schemaVersion"] = 2
-            settings["updateCheckEnabled"] = newValue
-            settings["productUpdateCheckEnabled"] = newValue
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
         }
     }
 
     private var installUpdateAtNextLaunch: Bool {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-            return settings["installUpdateAtNextLaunch"] as? Bool ?? false
+            return readLauncherSettings()["installUpdateAtNextLaunch"] as? Bool ?? false
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                settings = existing
+            mutateLauncherSettings { settings in
+                settings["installUpdateAtNextLaunch"] = newValue
             }
-            settings["schemaVersion"] = 2
-            settings["installUpdateAtNextLaunch"] = newValue
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
         }
     }
 
@@ -305,38 +315,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private var engineUpdateCheckEnabled: Bool {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            let settings = readLauncherSettings()
             return settings["engineUpdateCheckEnabled"] as? Bool
                 ?? settings["updateCheckEnabled"] as? Bool ?? false
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { settings = existing }
-            settings["schemaVersion"] = 2
-            settings["engineUpdateCheckEnabled"] = newValue
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
+            mutateLauncherSettings { settings in
+                settings["engineUpdateCheckEnabled"] = newValue
+            }
         }
     }
 
     private var pendingUpdateScope: String {
         get {
-            guard let data = try? Data(contentsOf: launcherSettingsURL),
-                  let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "product" }
-            return settings["pendingUpdateScope"] as? String == "engine" ? "engine" : "product"
+            return readLauncherSettings()["pendingUpdateScope"] as? String == "engine" ? "engine" : "product"
         }
         set {
-            var settings: [String: Any] = [:]
-            if let data = try? Data(contentsOf: launcherSettingsURL),
-               let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { settings = existing }
-            settings["schemaVersion"] = 2
-            settings["pendingUpdateScope"] = newValue == "engine" ? "engine" : "product"
-            guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-            try? data.write(to: launcherSettingsURL, options: .atomic)
+            mutateLauncherSettings { settings in
+                settings["pendingUpdateScope"] = newValue == "engine" ? "engine" : "product"
+            }
         }
     }
 
@@ -759,47 +756,121 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         webView.evaluateJavaScript("window.__DSH_PORTABLE_NATIVE__?.__emit(\(json));")
     }
 
-    private func normalizedCustomUpdateMirror(_ value: Any?) -> String? {
+    private static func hasAuthorityAt(_ raw: String) -> Bool {
+        guard let range = raw.range(of: "://") else { return false }
+        let scheme = raw[..<range.lowerBound]
+        guard let first = scheme.unicodeScalars.first,
+              CharacterSet.letters.contains(first) && first.isASCII else { return false }
+        for scalar in scheme.unicodeScalars.dropFirst() {
+            let ok = scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || scalar == "+" || scalar == "." || scalar == "-")
+            if !ok { return false }
+        }
+        let rest = raw[range.upperBound...]
+        let authority = rest.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first ?? Substring()
+        return authority.contains("@")
+    }
+
+    private static func isIPv6LoopbackLiteral(_ raw: String) -> Bool {
+        if !raw.contains(":") || raw.contains(".") { return false }
+        let halves = raw.components(separatedBy: "::")
+        if halves.count > 2 { return false }
+        let left = halves[0].isEmpty ? [] : halves[0].split(separator: ":", omittingEmptySubsequences: false)
+        let right = halves.count == 2 ? (halves[1].isEmpty ? [] : halves[1].split(separator: ":", omittingEmptySubsequences: false)) : []
+        if halves.count == 1 && left.count != 8 { return false }
+        if halves.count == 2 && (left.count + right.count) >= 8 { return false }
+        var groups: [UInt16] = []
+        for token in left {
+            guard (1...4).contains(token.count), let v = UInt16(token, radix: 16) else { return false }
+            groups.append(v)
+        }
+        if halves.count == 2 {
+            groups.append(contentsOf: Array(repeating: 0, count: 8 - left.count - right.count))
+            for token in right {
+                guard (1...4).contains(token.count), let v = UInt16(token, radix: 16) else { return false }
+                groups.append(v)
+            }
+        }
+        return groups == [0, 0, 0, 0, 0, 0, 0, 1]
+    }
+
+    private static func mergeLoopbackNoProxy(_ current: String) -> String {
+        var entries = current
+            .split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for host in ["127.0.0.1", "localhost", "::1"] {
+            if !entries.contains(where: { $0.caseInsensitiveCompare(host) == .orderedSame }) {
+                entries.append(host)
+            }
+        }
+        return entries.joined(separator: ",")
+    }
+
+    fileprivate func normalizedCustomUpdateMirror(_ value: Any?) -> String? {
         if value is NSNull { return "" }
         guard let raw = value as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "" }
-        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { return nil }
-        guard let url = URL(string: trimmed),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        if trimmed.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }) {
+            return nil
+        }
+        if trimmed.contains("?") || trimmed.contains("#") || Self.hasAuthorityAt(trimmed) { return nil }
+        guard let components = URLComponents(string: trimmed),
               components.user == nil,
               components.password == nil,
               components.query == nil,
               components.fragment == nil,
               let scheme = components.scheme?.lowercased(),
-              let host = components.host?.lowercased(),
-              !host.isEmpty else { return nil }
-        let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+              (scheme == "https" || scheme == "http"),
+              let rawHost = components.host?.lowercased(),
+              !rawHost.isEmpty else { return nil }
+        let unbracketed = (rawHost.hasPrefix("[") && rawHost.hasSuffix("]"))
+            ? String(rawHost.dropFirst().dropLast())
+            : rawHost
+        let ipv6Loopback = Self.isIPv6LoopbackLiteral(unbracketed)
+        let isLoopback = unbracketed == "127.0.0.1" || unbracketed == "localhost" || ipv6Loopback
         guard scheme == "https" || (scheme == "http" && isLoopback) else { return nil }
-        let absolute = url.absoluteString
-        return absolute.hasSuffix("/") ? absolute : absolute + "/"
+        let canonicalHost: String
+        if ipv6Loopback {
+            canonicalHost = "[::1]"
+        } else if unbracketed.contains(":") {
+            canonicalHost = "[\(unbracketed)]"
+        } else {
+            canonicalHost = unbracketed
+        }
+        let defaultPort = scheme == "https" ? 443 : 80
+        let portPart: String
+        if let port = components.port, port != defaultPort {
+            guard (1...65535).contains(port) else { return nil }
+            portPart = ":\(port)"
+        } else {
+            portPart = ""
+        }
+        let encodedPath = components.percentEncodedPath
+        let pathPart = encodedPath.isEmpty ? "/" : (encodedPath.hasSuffix("/") ? encodedPath : encodedPath + "/")
+        return "\(scheme)://\(canonicalHost)\(portPart)\(pathPart)"
     }
 
     private func mergeLauncherPreferences(_ message: [String: Any]) {
-        var settings: [String: Any] = [:]
-        if let data = try? Data(contentsOf: launcherSettingsURL),
-           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { settings = existing }
-        settings["schemaVersion"] = 2
-        for key in ["productUpdateCheckEnabled", "engineUpdateCheckEnabled", "taskNotificationsEnabled", "closeBehavior"] {
-            if let value = message[key] { settings[key] = value }
+        mutateLauncherSettings { settings in
+            for key in ["productUpdateCheckEnabled", "engineUpdateCheckEnabled", "taskNotificationsEnabled", "keepCacheInPortableFolder"] {
+                if let flag = message[key] as? Bool { settings[key] = flag }
+            }
+            if message["productUpdateCheckEnabled"] as? Bool == nil,
+               let legacyFlag = message["updateCheckEnabled"] as? Bool {
+                settings["productUpdateCheckEnabled"] = legacyFlag
+            }
+            if let closeBehavior = message["closeBehavior"] as? String,
+               (closeBehavior == "tray" || closeBehavior == "exit") {
+                settings["closeBehavior"] = closeBehavior
+            }
+            if let mirrorValue = message["customUpdateMirror"],
+               let normalizedMirror = normalizedCustomUpdateMirror(mirrorValue) {
+                settings["customUpdateMirror"] = normalizedMirror
+            }
+            settings["updateChannel"] = "stable"
+            if let product = settings["productUpdateCheckEnabled"] as? Bool { settings["updateCheckEnabled"] = product }
         }
-        if let keepCache = message["keepCacheInPortableFolder"] as? Bool {
-            settings["keepCacheInPortableFolder"] = keepCache
-        }
-        if let mirrorValue = message["customUpdateMirror"],
-           let normalizedMirror = normalizedCustomUpdateMirror(mirrorValue) {
-            settings["customUpdateMirror"] = normalizedMirror
-        }
-        settings["updateChannel"] = "stable"
-        if let product = settings["productUpdateCheckEnabled"] as? Bool { settings["updateCheckEnabled"] = product }
-        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]) else { return }
-        try? FileManager.default.createDirectory(at: productDataRoot, withIntermediateDirectories: true)
-        try? data.write(to: launcherSettingsURL, options: .atomic)
         refreshAutomaticUpdateMenuItem()
     }
 
@@ -1001,12 +1072,24 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             environment["DSH_PORTABLE_DATA_ROOT"] = URL(fileURLWithPath: baseStateRoot)
                 .appendingPathComponent("data/cache").path
         }
+        for key in ["no_proxy", "NO_PROXY"] {
+            environment[key] = Self.mergeLoopbackNoProxy(environment[key] ?? "")
+        }
         process.environment = environment
         let output = Pipe()
         let errors = Pipe()
         process.standardOutput = output
         process.standardError = errors
         try process.run()
+        // Drain stderr concurrently so a >64 KiB diagnostic stream cannot fill the kernel pipe buffer
+        // while the caller is still reading stdout to EOF.
+        var stderrData = Data()
+        let stderrGroup = DispatchGroup()
+        stderrGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            stderrData = errors.fileHandleForReading.readDataToEndOfFile()
+            stderrGroup.leave()
+        }
         var pending = Data()
         var resultLines: [String] = []
         while true {
@@ -1020,9 +1103,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
         }
         if !pending.isEmpty { collectCLILine(pending, progressHandler: progressHandler, resultLines: &resultLines) }
+        stderrGroup.wait()
         process.waitUntilExit()
         let stdout = resultLines.joined(separator: "\n")
-        let stderr = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stderr = String(data: stderrData, encoding: .utf8) ?? ""
         guard process.terminationStatus == 0 else {
             throw HostError.commandFailed((stderr + "\n" + stdout).trimmingCharacters(in: .whitespacesAndNewlines))
         }
