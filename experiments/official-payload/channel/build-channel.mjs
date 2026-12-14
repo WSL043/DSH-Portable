@@ -50,7 +50,7 @@ function assertChannelBase(value) {
 
 function assertChannelVersion(channel, version) {
   if (channel !== 'nightly' && channel !== 'stable') throw new Error('Unsupported Desktop channel');
-  if (channel === 'stable' && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Stable Desktop channel requires a final version');
+  if (channel === 'stable' && !/^\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(version)) throw new Error('Stable Desktop channel requires a final or rc version');
 }
 
 function channelVersion(index, channel) {

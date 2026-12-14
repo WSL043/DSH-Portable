@@ -47,7 +47,9 @@ export async function fetchOfficialDesktopCandidate(channel = 'nightly', fetchIm
   if (!response.ok) throw new Error(`Official Desktop ${channel} feed: ${response.status}`);
   const { version, url, sha512, size } = parseDesktopFeed(await response.text());
   const uri = new URL(url);
-  const versionPattern = channel === 'stable' ? /^\d+\.\d+\.\d+$/ : /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)?$/;
+  // Upstream promotes release candidates (e.g. 0.3.0-rc.2) onto stable.yml under /bin/win-x64/stable/
+  // while keeping alpha/beta/nightly builds off stable.
+  const versionPattern = channel === 'stable' ? /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/ : /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)?$/;
   const digest = Buffer.from(sha512, 'base64');
   if (!versionPattern.test(version) || uri.origin !== 'https://download.deepseek.com'
     || !uri.pathname.startsWith('/dsh-desk/bin/win-x64/') || uri.username || uri.password

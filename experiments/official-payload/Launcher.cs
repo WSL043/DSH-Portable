@@ -70,6 +70,7 @@ internal static class PortableLauncher {
         var ps = new ProcessStartInfo(powershell) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
         // A parent PowerShell 7 shell leaks its module path, which breaks core cmdlets in Windows PowerShell 5.1.
         ps.EnvironmentVariables.Remove("PSModulePath");
+        ApplyNetworkEnvironment(ps, LauncherSettings.Load(root));
         ps.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(engine) + " -Root " + Quote(root) + " -Version " + Quote(version) + " -SelfPath " + Quote(selfPath);
         int code = 1;
         try { using (Process child = Process.Start(ps)) { child.WaitForExit(); code = child.ExitCode; } }
@@ -108,6 +109,7 @@ internal static class PortableLauncher {
             }
             else if (arg.StartsWith("dsh://", StringComparison.OrdinalIgnoreCase) && link == null && IsValidLink(arg)) link = arg;
             else if (arg == "--maintenance" && maintenance == null) maintenance = "choose";
+            else if (arg == "--settings" && maintenance == null) maintenance = "settings";
             else if (arg == "--repair" && maintenance == null) maintenance = "repair";
             else if (arg == "--rollback" && maintenance == null) maintenance = "rollback";
             else if (arg == "--recover" && maintenance == null) maintenance = "recover";
@@ -145,9 +147,22 @@ internal static class PortableLauncher {
                         maintenance = null; installerFile = null; indexFile = null;
                     }
                 }
-                if (maintenance == "choose") {
-                    maintenance = ChooseMaintenanceOperation(out installerFile, out indexFile);
-                    if (maintenance == null) return 0;
+                if (maintenance == "settings") {
+                    ShowSettingsDialog();
+                    return 0;
+                }
+                while (maintenance == "choose") {
+                    string chosen = ChooseMaintenanceOperation(out installerFile, out indexFile);
+                    if (chosen == null) return 0;
+                    if (chosen == "settings") {
+                        ShowSettingsDialog();
+                        ActiveSettings = LauncherSettings.Load(Root);
+                        ActiveEnvironment = LauncherSettings.NormalizeEnvironmentId(requestedEnv ?? ActiveSettings.ActiveEnvironment);
+                        DataRoot = LauncherSettings.ResolveEnvDataRoot(Root, ActiveEnvironment);
+                        CheckDataDirectories();
+                        continue;
+                    }
+                    maintenance = chosen;
                 }
                 if (maintenance != null) {
                     if (!RunMaintenance(maintenance, installerFile, indexFile)) return 1;
@@ -320,16 +335,16 @@ internal static class PortableLauncher {
     private static string ChooseMaintenanceOperation(out string installer, out string index) {
         installer = null; index = null; string selected = null;
         using (var form = new Form { Text=T("便携版维护", "Portable maintenance"), Font=SystemFonts.MessageBoxFont,
-                ClientSize=new Size(440,144), FormBorderStyle=FormBorderStyle.FixedDialog,
+                ClientSize=new Size(578,144), FormBorderStyle=FormBorderStyle.FixedDialog,
                 StartPosition=FormStartPosition.CenterScreen, MaximizeBox=false, MinimizeBox=false }) {
-            form.Controls.Add(new Label { Location=new Point(16,16), Size=new Size(408,44),
+            form.Controls.Add(new Label { Location=new Point(16,16), Size=new Size(546,44),
                 Text=T("更新和修复只处理程序。回退程序不会回退数据或工作区。", "Update and repair affect program files. Rollback does not restore data or workspaces.") });
-            string[] labels={T("从文件更新", "Update from file"),T("修复", "Repair"),T("回退", "Roll back")};
-            string[] operations={"update","repair","rollback"};
+            string[] labels={T("从文件更新", "Update from file"),T("修复", "Repair"),T("回退", "Roll back"),T("便携设置", "Settings")};
+            string[] operations={"update","repair","rollback","settings"};
             for(int i=0;i<labels.Length;i++){string choice=operations[i];var button=new Button { Text=labels[i],Location=new Point(16+i*138,80),Size=new Size(128,32) };button.Click+=delegate {selected=choice;form.Close();};form.Controls.Add(button);}
             Application.Run(form);
         }
-        if(selected == null || selected == "rollback") return selected;
+        if(selected == null || selected == "rollback" || selected == "settings") return selected;
         using(var file=new OpenFileDialog { Title=T("选择官方安装包（索引快照可放在同目录）", "Choose the official installer (index snapshot may be beside it)"),Filter="Windows installer (*.exe)|*.exe",CheckFileExists=true }) {
             if(file.ShowDialog()!=DialogResult.OK)return null;installer=file.FileName;
         }
@@ -339,6 +354,137 @@ internal static class PortableLauncher {
             if(file.ShowDialog()!=DialogResult.OK)return null;index=file.FileName;
         }
         return selected;
+    }
+
+    private static void ShowSettingsDialog() {
+        using (var form = new PortableSettingsForm(Root)) {
+            Application.Run(form);
+        }
+    }
+
+    private static void SyncElectronUpdateChannel(string envDataRoot, string channel, bool overwriteExisting) {
+        string normalized = String.Equals(channel, "nightly", StringComparison.OrdinalIgnoreCase) ? "nightly" : "stable";
+        string electronDir = Path.Combine(envDataRoot, "electron");
+        string desktopDir = Path.Combine(electronDir, "desktop");
+        string settingsPath = Path.Combine(desktopDir, "settings.json");
+        CheckDirectoryPaths(electronDir, desktopDir);
+        CheckPath(settingsPath);
+        if (!overwriteExisting && File.Exists(settingsPath)) return;
+        Dictionary<string, object> doc = null;
+        if (File.Exists(settingsPath)) {
+            try { doc = ReadJson(settingsPath); } catch { doc = null; }
+        }
+        if (doc == null) doc = new Dictionary<string, object>(StringComparer.Ordinal);
+        doc["version"] = "1";
+        Dictionary<string, object> updates = null;
+        object existingUpdates;
+        if (doc.TryGetValue("updates", out existingUpdates)) updates = existingUpdates as Dictionary<string, object>;
+        if (updates == null) updates = new Dictionary<string, object>(StringComparer.Ordinal);
+        updates["channel"] = normalized;
+        if (normalized == "nightly") updates["channelUnlocked"] = true;
+        doc["updates"] = updates;
+        Directory.CreateDirectory(desktopDir);
+        WriteJsonAtomic(settingsPath, doc);
+    }
+
+    internal sealed class PortableSettingsForm : Form {
+        private readonly string _root;
+        private readonly TextBox _environmentBox, _mirrorBox, _proxyUrlBox;
+        private readonly ComboBox _channelBox, _proxyModeBox;
+        private readonly Label _errorLabel;
+        public bool Saved { get; private set; }
+
+        public PortableSettingsForm(string root) {
+            _root = root;
+            LauncherSettings.Snapshot current = LauncherSettings.Load(root);
+            Text = "DeepSeek Harness Portable - " + T("便携设置", "Portable settings");
+            SuspendLayout();
+            Font = SystemFonts.MessageBoxFont;
+            AutoScaleDimensions = new SizeF(96F, 96F); AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(500, 290); FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterScreen; MaximizeBox = false; MinimizeBox = false;
+
+            var envLabel = new Label { Location = new Point(18, 18), Size = new Size(164, 22), Text = T("活动环境 (Environment)", "Active environment") };
+            _environmentBox = new TextBox { Location = new Point(190, 15), Size = new Size(292, 24), Text = current.ActiveEnvironment };
+
+            var chLabel = new Label { Location = new Point(18, 54), Size = new Size(164, 22), Text = T("更新通道 (Channel)", "Update channel") };
+            _channelBox = new ComboBox { Location = new Point(190, 51), Size = new Size(292, 24), DropDownStyle = ComboBoxStyle.DropDownList };
+            _channelBox.Items.AddRange(new object[] { "stable", "nightly" });
+            _channelBox.SelectedItem = current.UpdateChannel == "nightly" ? "nightly" : "stable";
+
+            var mirLabel = new Label { Location = new Point(18, 90), Size = new Size(164, 22), Text = T("自定义更新镜像 (HTTPS)", "Custom mirror (HTTPS)") };
+            _mirrorBox = new TextBox { Location = new Point(190, 87), Size = new Size(292, 24), Text = current.CustomUpdateMirror };
+
+            var pmLabel = new Label { Location = new Point(18, 126), Size = new Size(164, 22), Text = T("网络代理模式", "Proxy mode") };
+            _proxyModeBox = new ComboBox { Location = new Point(190, 123), Size = new Size(292, 24), DropDownStyle = ComboBoxStyle.DropDownList };
+            _proxyModeBox.Items.AddRange(new object[] { "system", "custom", "direct" });
+            _proxyModeBox.SelectedItem = (current.ProxyMode == "custom" || current.ProxyMode == "direct") ? current.ProxyMode : "system";
+
+            var puLabel = new Label { Location = new Point(18, 162), Size = new Size(164, 22), Text = T("自定义代理地址", "Custom proxy URL") };
+            _proxyUrlBox = new TextBox { Location = new Point(190, 159), Size = new Size(292, 24), Text = current.ProxyUrl, Enabled = String.Equals((string)_proxyModeBox.SelectedItem, "custom", StringComparison.Ordinal) };
+            _proxyModeBox.SelectedIndexChanged += delegate {
+                _proxyUrlBox.Enabled = String.Equals((string)_proxyModeBox.SelectedItem, "custom", StringComparison.Ordinal);
+            };
+
+            _errorLabel = new Label { Location = new Point(18, 194), Size = new Size(464, 42), ForeColor = Color.Firebrick, Text = "" };
+            var saveBtn = new Button { Location = new Point(302, 246), Size = new Size(86, 28), Text = T("保存", "Save") };
+            var cancelBtn = new Button { Location = new Point(396, 246), Size = new Size(86, 28), Text = T("取消", "Cancel") };
+            saveBtn.Click += delegate {
+                string err;
+                if (TrySave(out err)) { Close(); }
+                else { _errorLabel.Text = err; }
+            };
+            cancelBtn.Click += delegate { Close(); };
+            AcceptButton = saveBtn; CancelButton = cancelBtn;
+            Controls.AddRange(new Control[] { envLabel, _environmentBox, chLabel, _channelBox, mirLabel, _mirrorBox, pmLabel, _proxyModeBox, puLabel, _proxyUrlBox, _errorLabel, saveBtn, cancelBtn });
+            ResumeLayout(false);
+        }
+
+        internal void SetInputsForTest(string envId, string channel, string mirror, string proxyMode, string proxyUrl) {
+            _environmentBox.Text = envId ?? "";
+            _channelBox.SelectedItem = channel == "nightly" ? "nightly" : "stable";
+            _mirrorBox.Text = mirror ?? "";
+            _proxyModeBox.SelectedItem = (proxyMode == "custom" || proxyMode == "direct") ? proxyMode : "system";
+            _proxyUrlBox.Text = proxyUrl ?? "";
+        }
+
+        internal bool TrySave(out string validationError) {
+            validationError = null;
+            string normEnv;
+            try { normEnv = LauncherSettings.NormalizeEnvironmentId(_environmentBox.Text); }
+            catch {
+                validationError = T("环境标识无效（仅限小写字母、数字、点、横线或下划线，且不可使用系统保留设备名）。", "Invalid environment ID (use lowercase letters, digits, ., _, -; reserved device names are forbidden).");
+                return false;
+            }
+            string channel = String.Equals(_channelBox.SelectedItem as string, "nightly", StringComparison.Ordinal) ? "nightly" : "stable";
+            string normMirror, mirrorErr;
+            if (!LauncherSettings.TryNormalizeMirrorUrl(_mirrorBox.Text, out normMirror, out mirrorErr)) {
+                validationError = mirrorErr;
+                return false;
+            }
+            string proxyMode = (_proxyModeBox.SelectedItem as string) ?? "system";
+            if (proxyMode != "system" && proxyMode != "custom" && proxyMode != "direct") proxyMode = "system";
+            string normProxy = "";
+            if (proxyMode == "custom") {
+                if (!LauncherSettings.TryNormalizeProxyUrl(_proxyUrlBox.Text, out normProxy) || String.IsNullOrEmpty(normProxy)) {
+                    validationError = T("自定义代理必须是有效的 http:// 或 https:// 地址，且不可含空格、查询或片段。", "Custom proxy must be a valid http:// or https:// URL without spaces, query, or fragment.");
+                    return false;
+                }
+            } else if (!String.IsNullOrWhiteSpace(_proxyUrlBox.Text)) {
+                LauncherSettings.TryNormalizeProxyUrl(_proxyUrlBox.Text, out normProxy);
+            }
+            string targetEnvDataRoot = LauncherSettings.ResolveEnvDataRoot(_root, normEnv);
+            CheckDirectoryPaths(Path.Combine(_root, "data"), targetEnvDataRoot);
+            LauncherSettings.Update(_root, delegate(Dictionary<string, object> s) {
+                s["activeEnvironment"] = normEnv;
+                s["updateChannel"] = channel;
+                s["customUpdateMirror"] = normMirror;
+                s["proxy"] = new Dictionary<string, object> { { "mode", proxyMode }, { "url", normProxy } };
+            });
+            SyncElectronUpdateChannel(targetEnvDataRoot, channel, true);
+            Saved = true;
+            return true;
+        }
     }
 
     private sealed class BootstrapInstallForm : Form {
@@ -404,6 +550,7 @@ internal static class PortableLauncher {
                 string engine = Path.Combine(_root, "launcher", "apply-update.ps1");
                 var start = new ProcessStartInfo(powershell) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = _root };
                 start.EnvironmentVariables.Remove("PSModulePath");
+                ApplyNetworkEnvironment(start, LauncherSettings.Load(_root));
                 start.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(engine) + " -Root " + Quote(_root) + " -SelfPath " + Quote(_selfPath) + " -CancelFile " + Quote(_cancelPath)
                     + " -MaintenanceCallerPid " + Process.GetCurrentProcess().Id.ToString()
                     + (_operation == "install" || (_operation == "update" && !File.Exists(Path.Combine(_root, "app", "current.json"))) ? " -Install" : _operation == "repair" ? " -Repair" : _operation == "rollback" ? " -Rollback" : _operation == "recover" ? " -Recover" : "")
@@ -537,6 +684,21 @@ internal static class PortableLauncher {
         if (!File.Exists(exe) || !File.Exists(Path.Combine(Path.GetDirectoryName(exe), "resources", "app.asar"))) throw new IOException("Selected official application is incomplete.");
     }
 
+    private static void ApplyNetworkEnvironment(ProcessStartInfo start, LauncherSettings.Snapshot settings) {
+        if (start == null || settings == null) return;
+        if (!String.IsNullOrEmpty(settings.CustomUpdateMirror) && String.IsNullOrEmpty(start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"]))
+            start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"] = settings.CustomUpdateMirror;
+        if (String.Equals(settings.ProxyMode, "custom", StringComparison.Ordinal) && !String.IsNullOrEmpty(settings.ProxyUrl)) {
+            start.EnvironmentVariables["HTTPS_PROXY"] = settings.ProxyUrl;
+            start.EnvironmentVariables["HTTP_PROXY"] = settings.ProxyUrl;
+            if (String.IsNullOrEmpty(start.EnvironmentVariables["NO_PROXY"])) start.EnvironmentVariables["NO_PROXY"] = "127.0.0.1,localhost";
+            start.EnvironmentVariables["NODE_USE_ENV_PROXY"] = "1";
+        } else if (String.Equals(settings.ProxyMode, "direct", StringComparison.Ordinal)) {
+            start.EnvironmentVariables.Remove("HTTPS_PROXY");
+            start.EnvironmentVariables.Remove("HTTP_PROXY");
+        }
+    }
+
     private static Process StartOfficialProcess(string exe, string link, string probe) {
         // Check every destination before creating the first one. Protocol handoff and
         // second-instance launches use this entry too, so they cannot bypass the boundary.
@@ -552,18 +714,10 @@ internal static class PortableLauncher {
         string nativeAddonCache = Path.Combine(DataRoot, "cache", "native-addons");
         start.EnvironmentVariables["NARB_NATIVE_CACHE_DIR"] = nativeAddonCache;
         start.EnvironmentVariables["DSH_PORTABLE_ENVIRONMENT"] = ActiveEnvironment;
-        if (!String.IsNullOrEmpty(ActiveSettings.CustomUpdateMirror) && String.IsNullOrEmpty(start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"]))
-            start.EnvironmentVariables["DSH_PORTABLE_UPDATE_MIRRORS"] = ActiveSettings.CustomUpdateMirror;
-        if (String.Equals(ActiveSettings.ProxyMode, "custom", StringComparison.Ordinal) && !String.IsNullOrEmpty(ActiveSettings.ProxyUrl)) {
-            start.EnvironmentVariables["HTTPS_PROXY"] = ActiveSettings.ProxyUrl;
-            start.EnvironmentVariables["HTTP_PROXY"] = ActiveSettings.ProxyUrl;
-            if (String.IsNullOrEmpty(start.EnvironmentVariables["NO_PROXY"])) start.EnvironmentVariables["NO_PROXY"] = "127.0.0.1,localhost";
-            start.EnvironmentVariables["NODE_USE_ENV_PROXY"] = "1";
-        } else if (String.Equals(ActiveSettings.ProxyMode, "direct", StringComparison.Ordinal)) {
-            start.EnvironmentVariables.Remove("HTTPS_PROXY");
-            start.EnvironmentVariables.Remove("HTTP_PROXY");
-        }
+        ApplyNetworkEnvironment(start, ActiveSettings);
         Directory.CreateDirectory(Path.Combine(DataRoot, "electron")); Directory.CreateDirectory(Path.Combine(DataRoot, "dsh-home")); Directory.CreateDirectory(agentsHome); Directory.CreateDirectory(nativeAddonCache);
+        if (String.Equals(ActiveSettings.UpdateChannel, "nightly", StringComparison.Ordinal))
+            SyncElectronUpdateChannel(DataRoot, "nightly", false);
         return Process.Start(start);
     }
     private static void StartOfficial(string link, string probe) {

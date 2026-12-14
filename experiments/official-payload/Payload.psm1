@@ -2,6 +2,50 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:OfficialPublisher = 'Hangzhou DeepSeek Artificial Intelligence Co., Ltd.'
 $script:OfficialInstallerPrefix = '/dsh-desk/bin/win-x64/'
+$script:PortableProxyMode = 'system'
+$script:PortableProxyUrl = ''
+$script:ReleaseDownloadPrefix = '^https://github\.com/WSL043/DSH-Portable(?:-Updates)?/releases/download/'
+
+function Set-PortableHttpProxy([string]$Mode = 'system', [string]$Url = '') {
+    $m = if ([string]::IsNullOrWhiteSpace($Mode)) { 'system' } else { $Mode.Trim().ToLowerInvariant() }
+    if ($m -notin @('system', 'custom', 'direct')) { throw 'Unsupported portable HTTP proxy mode' }
+    if ($m -eq 'custom') {
+        $u = $null
+        $trimmed = if ($null -eq $Url) { '' } else { $Url.Trim() }
+        if ([string]::IsNullOrEmpty($trimmed) -or $trimmed -match '\s' -or -not [Uri]::TryCreate($trimmed, [UriKind]::Absolute, [ref]$u) -or $u.Scheme -notin @('http', 'https') -or [string]::IsNullOrEmpty($u.Host) -or $u.Query -or $u.Fragment) {
+            throw 'Invalid custom HTTP proxy URL'
+        }
+        $script:PortableProxyMode = 'custom'
+        $script:PortableProxyUrl = $u.AbsoluteUri.TrimEnd('/')
+    } else {
+        $script:PortableProxyMode = $m
+        $script:PortableProxyUrl = ''
+    }
+}
+
+function Set-RequestProxy($Request) {
+    if ($null -eq $Request) { return }
+    if ($script:PortableProxyMode -eq 'direct' -or $Request.RequestUri.IsLoopback) {
+        $Request.Proxy = $null
+    } elseif ($script:PortableProxyMode -eq 'custom' -and -not [string]::IsNullOrEmpty($script:PortableProxyUrl)) {
+        $Request.Proxy = [Net.WebProxy]::new($script:PortableProxyUrl, $true)
+    }
+}
+
+function Resolve-IndexMirrorUrls([string]$IndexUrl, [string]$CustomMirror = '') {
+    Assert-FeedUrl $IndexUrl
+    $trimmed = if ($null -eq $CustomMirror) { '' } else { $CustomMirror.Trim() }
+    if ([string]::IsNullOrEmpty($trimmed) -or $trimmed -match '^(?i)(off|none|0|false)$') { return @($IndexUrl) }
+    $first = ($trimmed -split ',')[0].Trim()
+    if ([string]::IsNullOrEmpty($first)) { return @($IndexUrl) }
+    $normalized = if ($first.EndsWith('/')) { $first } else { $first + '/' }
+    try { Assert-FeedUrl $normalized } catch { return @($IndexUrl) }
+    $canMirror = ($IndexUrl -match $script:ReleaseDownloadPrefix) -or ($env:DSH_PORTABLE_TEST_ALLOW_LOCAL_FEED -ceq '1' -and ([Uri]$IndexUrl).Scheme -ceq 'http' -and ([Uri]$IndexUrl).Host -ceq '127.0.0.1')
+    if (-not $canMirror) { return @($IndexUrl) }
+    $mirrored = $normalized + $IndexUrl
+    if ($mirrored -ceq $IndexUrl) { return @($IndexUrl) }
+    return @($mirrored, $IndexUrl)
+}
 
 function Assert-PlainPath([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Empty path is not allowed' }
@@ -25,12 +69,15 @@ function Assert-FeedUrl([string]$Url) {
 function Read-BoundedHttpText([string]$Url) {
     # The production index lives in a GitHub Release, whose download URL answers with a redirect to GitHub's asset hosts.
     # Follow at most three redirects, each one HTTPS on a GitHub host (or the loopback test feed), and cap the body at 1 MiB.
+    $initialUri = $null
+    $null = [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$initialUri)
     $current = $Url
     for ($hop = 0; $hop -le 3; $hop++) {
         Assert-FeedUrl $current
         $uri = [Uri]$current
-        if ($hop -gt 0 -and $uri.Scheme -ceq 'https' -and $uri.Host -cne 'github.com' -and -not $uri.Host.EndsWith('.githubusercontent.com', [StringComparison]::Ordinal)) { throw 'Index redirect left the allowed GitHub hosts' }
-        $request = [Net.HttpWebRequest]::Create($current); $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $request.ReadWriteTimeout = 15000
+        $sameHttpsMirrorHost = $null -ne $initialUri -and $initialUri.Scheme -ceq 'https' -and $uri.Host -ceq $initialUri.Host
+        if ($hop -gt 0 -and $uri.Scheme -ceq 'https' -and -not $sameHttpsMirrorHost -and $uri.Host -cne 'github.com' -and -not $uri.Host.EndsWith('.githubusercontent.com', [StringComparison]::Ordinal)) { throw 'Index redirect left the allowed GitHub hosts' }
+        $request = [Net.HttpWebRequest]::Create($current); Set-RequestProxy $request; $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $request.ReadWriteTimeout = 15000
         try { $response = $request.GetResponse() } catch [Net.WebException] { if ($null -eq $_.Exception.Response) { throw }; $response = $_.Exception.Response }
         try {
             $status = [int]$response.StatusCode
@@ -111,7 +158,7 @@ function Get-AcceptedIndexCandidate($Index, [string]$RequestedVersion) {
     return $found
 }
 
-function Get-LatestAcceptedIndexCandidate($Index) {
+function Get-LatestAcceptedIndexCandidate($Index, [string]$Channel = '') {
     if ($null -eq $Index.versions -or $Index.versions.Count -lt 1 -or $Index.versions.Count -gt 100) { throw 'Accepted index has an invalid versions list' }
     $seen = @{}
     $best = $null
@@ -119,9 +166,21 @@ function Get-LatestAcceptedIndexCandidate($Index) {
         Assert-Candidate $entry
         $version = [string]$entry.version
         if ($seen.ContainsKey($version)) { throw 'Accepted index contains duplicate versions' }
-        $seen[$version] = $true
+        $seen[$version] = $entry
         if ($null -eq $best -or (Compare-OfficialVersion $version ([string]$best.version)) -gt 0) {
             $best = $entry
+        }
+    }
+    if ($Channel -in @('stable', 'nightly')) {
+        $pointerProp = $Channel + 'Version'
+        $pointerVal = if ($Index -is [System.Collections.IDictionary]) {
+            if ($Index.Contains($pointerProp)) { [string]$Index[$pointerProp] } else { '' }
+        } elseif ($null -ne $Index.PSObject -and $null -ne $Index.PSObject.Properties[$pointerProp]) {
+            [string]$Index.$pointerProp
+        } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($pointerVal)) {
+            if (-not $seen.ContainsKey($pointerVal)) { throw "Accepted index $Channel version is missing from versions" }
+            return $seen[$pointerVal]
         }
     }
     return $best
@@ -182,6 +241,7 @@ function Receive-OfficialInstallerBytes([string]$Destination, $Candidate, [scrip
         if ($CancelFile -and (Test-Path -LiteralPath $CancelFile)) { throw 'Installation cancelled' }
         $offset = if (Test-Path -LiteralPath $partial) { [long](Get-Item -LiteralPath $partial).Length } else { 0L }
         $request = [Net.HttpWebRequest]::Create([string]$Candidate.installerUrl)
+        Set-RequestProxy $request
         $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $request.ReadWriteTimeout = 15000
         if ($offset -gt 0) { $request.AddRange($offset) }
         $responseFailure = $null
@@ -488,4 +548,4 @@ function Get-AcceptedInstallerCandidate($Index, [string]$Installer) {
     return Get-AcceptedIndexCandidate $Index ([string]$matched.version)
 }
 
-Export-ModuleMember -Function Compare-OfficialVersion,Get-AcceptedInstallerCandidate,Read-LocalAcceptedIndex,Assert-ReceiptedPayload,Assert-PlainPath,Assert-FeedUrl,Read-BoundedHttpText,Assert-Candidate,Get-AcceptedIndexCandidate,Get-LatestAcceptedIndexCandidate,Assert-Installer,Receive-OfficialInstallerBytes,Get-OfficialInstaller,Assert-Archive,Assert-ArchiveEntryPath,Get-VersionRetentionPlan,Get-PortablePayloadTreeHash,Remove-OwnedOlderPayloads,Get-AsarVersion,Rewrite-AppUpdateYml,Expand-OfficialPayload,Remove-PortableScratch
+Export-ModuleMember -Function Set-PortableHttpProxy,Resolve-IndexMirrorUrls,Compare-OfficialVersion,Get-AcceptedInstallerCandidate,Read-LocalAcceptedIndex,Assert-ReceiptedPayload,Assert-PlainPath,Assert-FeedUrl,Read-BoundedHttpText,Assert-Candidate,Get-AcceptedIndexCandidate,Get-LatestAcceptedIndexCandidate,Assert-Installer,Receive-OfficialInstallerBytes,Get-OfficialInstaller,Assert-Archive,Assert-ArchiveEntryPath,Get-VersionRetentionPlan,Get-PortablePayloadTreeHash,Remove-OwnedOlderPayloads,Get-AsarVersion,Rewrite-AppUpdateYml,Expand-OfficialPayload,Remove-PortableScratch

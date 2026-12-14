@@ -168,6 +168,37 @@ if ($h1 -cne $h2) { throw 'Tree hash is non-deterministic' }
 [IO.File]::WriteAllText((Join-Path $tree 'sub\\a.txt'), 'hellO')
 $h3 = Get-PortablePayloadTreeHash $tree
 if ($h1 -ceq $h3) { throw 'Tree hash failed to detect 1-byte tamper' }
+
+# Mirror URL resolution & channel-aware index candidate selection
+$ghUrl = 'https://github.com/WSL043/DSH-Portable/releases/download/update-channel-desktop/index.json'
+$routes = @(Resolve-IndexMirrorUrls $ghUrl 'https://gh-proxy.example.com')
+if ($routes.Count -ne 2 -or $routes[0] -cne ('https://gh-proxy.example.com/' + $ghUrl) -or $routes[1] -cne $ghUrl) {
+  throw 'Resolve-IndexMirrorUrls failed to prepend custom HTTPS mirror'
+}
+$offRoutes = @(Resolve-IndexMirrorUrls $ghUrl 'off')
+if ($offRoutes.Count -ne 1 -or $offRoutes[0] -cne $ghUrl) { throw 'Resolve-IndexMirrorUrls did not honor off' }
+
+$sha = [Convert]::ToBase64String((New-Object byte[] 64))
+$idx = [pscustomobject]@{
+  schemaVersion = 1
+  stableVersion = '0.3.0-rc.2'
+  nightlyVersion = '0.3.1-alpha.1'
+  versions = @(
+    [pscustomobject]@{ version='0.3.0-rc.2'; installerUrl='https://download.deepseek.com/dsh-desk/bin/win-x64/stable/deepseek-harness-0.3.0-rc.2-win-x64.exe'; sha512=$sha; size=2000000 },
+    [pscustomobject]@{ version='0.3.1-alpha.1'; installerUrl='https://download.deepseek.com/dsh-desk/bin/win-x64/nightly/deepseek-harness-0.3.1-alpha.1-win-x64.exe'; sha512=$sha; size=2000000 }
+  )
+}
+if ((Get-LatestAcceptedIndexCandidate $idx 'stable').version -cne '0.3.0-rc.2') { throw 'stable channel did not select stableVersion' }
+if ((Get-LatestAcceptedIndexCandidate $idx 'nightly').version -cne '0.3.1-alpha.1') { throw 'nightly channel did not select nightlyVersion' }
+if ((Get-LatestAcceptedIndexCandidate $idx).version -cne '0.3.1-alpha.1') { throw 'default candidate did not select highest version' }
+
+Set-PortableHttpProxy -Mode 'custom' -Url 'http://127.0.0.1:7897'
+Set-PortableHttpProxy -Mode 'direct'
+Set-PortableHttpProxy -Mode 'system'
+$badProxyRejected = $false
+try { Set-PortableHttpProxy -Mode 'custom' -Url 'not a url' } catch { $badProxyRejected = $true }
+if (-not $badProxyRejected) { throw 'Invalid custom proxy was not rejected' }
+
 Write-Output 'PAYLOAD_INVARIANTS_OK'
 `
   const { stdout } = await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
@@ -176,4 +207,88 @@ Write-Output 'PAYLOAD_INVARIANTS_OK'
     env: { ...process.env, DSH_PAYLOAD_MODULE: modulePath, DSH_TEST_ROOT: tempRoot },
   })
   assert.equal(stdout.trim(), 'PAYLOAD_INVARIANTS_OK')
+})
+
+test('1.x PortableSettingsForm validates inputs, persists settings, and syncs Electron 0.3.0+ updateChannel non-destructively', { skip: process.platform !== 'win32' }, async t => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-1x-settings-form-'))
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+  const builtExe = path.join(tempRoot, 'DeepSeek Harness Portable.exe')
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  await execFileAsync(powershell, [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', path.join(payloadRoot, 'build-launcher.ps1'),
+    '-Output', builtExe,
+  ], { windowsHide: true, timeout: 60000 })
+
+  const psProbe = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($env:DSH_BUILT_EXE))
+$launcherType = $asm.GetType('PortableLauncher')
+$formType = $launcherType.GetNestedType('PortableSettingsForm', [Reflection.BindingFlags]'NonPublic')
+$flags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
+$ctor = $formType.GetConstructors($flags)[0]
+$setInputs = $formType.GetMethod('SetInputsForTest', $flags)
+$trySave = $formType.GetMethod('TrySave', $flags)
+
+$root = Join-Path $env:DSH_FORM_ROOT 'portable'
+New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+[IO.File]::WriteAllText((Join-Path $root 'data\\launcher-settings.json'), '{"schemaVersion":2,"customKey":"keep"}')
+
+$form = $ctor.Invoke(@([string]$root))
+try {
+  # 1. Invalid env ID rejected
+  $setInputs.Invoke($form, @('con.txt', 'stable', '', 'system', '')) | Out-Null
+  $args1 = [object[]]@($null)
+  if ([bool]$trySave.Invoke($form, $args1) -or [string]::IsNullOrEmpty([string]$args1[0])) { throw 'Accepted reserved env ID' }
+
+  # 2. Invalid mirror rejected
+  $setInputs.Invoke($form, @('work-1', 'stable', 'http://evil.example/', 'system', '')) | Out-Null
+  $args2 = [object[]]@($null)
+  if ([bool]$trySave.Invoke($form, $args2)) { throw 'Accepted remote HTTP mirror' }
+
+  # 3. Custom proxy mode without valid URL rejected
+  $setInputs.Invoke($form, @('work-1', 'nightly', '', 'custom', '')) | Out-Null
+  $args3 = [object[]]@($null)
+  if ([bool]$trySave.Invoke($form, $args3)) { throw 'Accepted empty custom proxy URL' }
+
+  # 4. Valid nightly + mirror + custom proxy saves and seeds named env Electron desktop/settings.json
+  $setInputs.Invoke($form, @('work-1', 'nightly', 'https://mirror.example.com/dsh', 'custom', 'http://127.0.0.1:7897/')) | Out-Null
+  $args4 = [object[]]@($null)
+  if (-not [bool]$trySave.Invoke($form, $args4)) { throw ('Valid save failed: ' + $args4[0]) }
+} finally {
+  $form.Dispose()
+}
+
+$saved = Get-Content -LiteralPath (Join-Path $root 'data\\launcher-settings.json') -Raw | ConvertFrom-Json
+if ($saved.customKey -cne 'keep') { throw 'Lost unknown key' }
+if ($saved.activeEnvironment -cne 'work-1' -or $saved.updateChannel -cne 'nightly') { throw 'Wrong saved env or channel' }
+if ($saved.customUpdateMirror -cne 'https://mirror.example.com/dsh/') { throw 'Mirror not normalized' }
+if ($saved.proxy.mode -cne 'custom' -or $saved.proxy.url -cne 'http://127.0.0.1:7897') { throw 'Proxy not saved' }
+
+$electronSettingsPath = Join-Path $root 'environments\\work-1\\data\\electron\\desktop\\settings.json'
+$eDoc = Get-Content -LiteralPath $electronSettingsPath -Raw | ConvertFrom-Json
+if ($eDoc.version -cne '1' -or $eDoc.updates.channel -cne 'nightly' -or $eDoc.updates.channelUnlocked -ne $true) {
+  throw 'Electron desktop/settings.json was not synced for nightly'
+}
+
+# Add a user preference inside Electron desktop/settings.json and verify switching back to stable preserves it
+[IO.File]::WriteAllText($electronSettingsPath, '{"version":"1","theme":"dark","updates":{"channel":"nightly","channelUnlocked":true}}')
+$form2 = $ctor.Invoke(@([string]$root))
+try {
+  $setInputs.Invoke($form2, @('work-1', 'stable', '', 'direct', '')) | Out-Null
+  $args5 = [object[]]@($null)
+  if (-not [bool]$trySave.Invoke($form2, $args5)) { throw ('Second save failed: ' + $args5[0]) }
+} finally { $form2.Dispose() }
+
+$eDoc2 = Get-Content -LiteralPath $electronSettingsPath -Raw | ConvertFrom-Json
+if ($eDoc2.theme -cne 'dark' -or $eDoc2.updates.channel -cne 'stable') { throw 'Electron settings merge clobbered theme or failed channel switch' }
+Write-Output 'SETTINGS_FORM_OK'
+`
+  const { stdout } = await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psProbe], {
+    windowsHide: true,
+    timeout: 60000,
+    env: { ...process.env, DSH_BUILT_EXE: builtExe, DSH_FORM_ROOT: tempRoot },
+  })
+  assert.equal(stdout.trim(), 'SETTINGS_FORM_OK')
 })

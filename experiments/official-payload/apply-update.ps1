@@ -71,8 +71,49 @@ function Write-Atomic([string]$Path, $Value) {
     } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
 }
 
-function Get-StrictJson([string]$Url) {
-    return ((Read-BoundedHttpText $Url) | ConvertFrom-Json)
+function Read-LauncherNetworkSettings {
+    $result = @{ channel = 'stable'; mirror = ''; proxyMode = 'system'; proxyUrl = '' }
+    $settingsPath = Join-Path $Root 'data/launcher-settings.json'
+    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+        Assert-PlainPath $settingsPath
+        try {
+            if ((Get-Item -LiteralPath $settingsPath).Length -le 262144) {
+                $doc = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($null -ne $doc) {
+                    if ($null -ne $doc.PSObject.Properties['updateChannel'] -and ([string]$doc.updateChannel).Trim().ToLowerInvariant() -in @('stable', 'nightly')) {
+                        $result.channel = ([string]$doc.updateChannel).Trim().ToLowerInvariant()
+                    }
+                    if ($null -ne $doc.PSObject.Properties['customUpdateMirror'] -and -not [string]::IsNullOrWhiteSpace([string]$doc.customUpdateMirror)) {
+                        $result.mirror = ([string]$doc.customUpdateMirror).Trim()
+                    }
+                    if ($null -ne $doc.PSObject.Properties['proxy'] -and $null -ne $doc.proxy) {
+                        $m = if ($null -ne $doc.proxy.PSObject.Properties['mode']) { ([string]$doc.proxy.mode).Trim().ToLowerInvariant() } else { '' }
+                        $u = if ($null -ne $doc.proxy.PSObject.Properties['url']) { ([string]$doc.proxy.url).Trim() } else { '' }
+                        if ($m -in @('system', 'custom', 'direct')) { $result.proxyMode = $m; $result.proxyUrl = $u }
+                    }
+                }
+            }
+        } catch { }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:DSH_PORTABLE_UPDATE_MIRRORS)) {
+        $result.mirror = $env:DSH_PORTABLE_UPDATE_MIRRORS.Trim()
+    }
+    try { Set-PortableHttpProxy -Mode $result.proxyMode -Url $result.proxyUrl }
+    catch { Set-PortableHttpProxy -Mode 'system' -Url '' }
+    return $result
+}
+
+function Get-StrictJson([string]$Url, [string]$CustomMirror = '') {
+    $routes = @(Resolve-IndexMirrorUrls $Url $CustomMirror)
+    $lastError = $null
+    for ($i = 0; $i -lt $routes.Count; $i++) {
+        try { return ((Read-BoundedHttpText $routes[$i]) | ConvertFrom-Json) }
+        catch {
+            $lastError = $_
+            if ($i -eq ($routes.Count - 1)) { throw }
+        }
+    }
+    throw $lastError
 }
 
 function Get-Processes([string]$Kind, [object[]]$Snapshot = $null) {
@@ -294,12 +335,13 @@ try {
     $follow = Get-Content -LiteralPath $followPath -Raw | ConvertFrom-Json
     Assert-FeedUrl ([string]$follow.indexUrl); Assert-FeedUrl ([string]$follow.feedUrl)
     if ([string]$follow.cacheDirName -notmatch '^[A-Za-z0-9._@-]{1,100}$' -or [string]$follow.cacheDirName -in @('.', '..') -or -not ([string]$follow.feedUrl).EndsWith('/')) { throw 'Invalid updater cache directory name or feed URL' }
+    $networkSettings = Read-LauncherNetworkSettings
     $status.status = 'reading-index'; $status.phase = 'reading-index'; Write-Atomic $statusPath $status
-    $index = if ($IndexFile) { Read-LocalAcceptedIndex $IndexFile } else { Get-StrictJson ([string]$follow.indexUrl) }
+    $index = if ($IndexFile) { Read-LocalAcceptedIndex $IndexFile } else { Get-StrictJson ([string]$follow.indexUrl) $networkSettings.mirror }
     if ($InstallerFile -and -not $Version) {
         $candidate = Get-AcceptedInstallerCandidate $index $InstallerFile
         $Version = [string]$candidate.version
-    } elseif ($Install -and -not $Version) { $candidate = Get-LatestAcceptedIndexCandidate $index; $Version = [string]$candidate.version }
+    } elseif ($Install -and -not $Version) { $candidate = Get-LatestAcceptedIndexCandidate $index $networkSettings.channel; $Version = [string]$candidate.version }
     else { $candidate = Get-AcceptedIndexCandidate $index $Version }
     $status.version = $Version
     if ($operation -eq 'update') {
