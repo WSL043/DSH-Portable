@@ -63,10 +63,22 @@ export async function extractUpdateArchive(archive, stagedRoot, {
     return stagedRoot
   }
   if (platform === 'linux') {
-    const listed = await exec('unzip', ['-Z1', archive], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+    // Minimal distributions and WSL images ship without unzip; fail before touching the staging area with a
+    // coded error the UI can explain, instead of a generic spawn ENOENT.
+    const unzip = async (args, options) => {
+      try {
+        return await exec('unzip', args, options)
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+        throw Object.assign(new Error('Installing this update on Linux requires the system unzip command.', { cause: error }), {
+          code: 'UPDATE_LINUX_UNZIP_MISSING',
+        })
+      }
+    }
+    const listed = await unzip(['-Z1', archive], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
     validateArchiveEntries(String(listed.stdout ?? listed).split(/\r?\n/))
     await mkdir(path.dirname(stagedRoot), { recursive: true })
-    await exec('unzip', ['-q', archive, '-d', stagedRoot], { encoding: 'utf8' })
+    await unzip(['-q', archive, '-d', stagedRoot], { encoding: 'utf8' })
     return stagedRoot
   }
   const listed = await exec('tar', ['-t', '-f', archive], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })

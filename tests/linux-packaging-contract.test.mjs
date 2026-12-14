@@ -451,3 +451,90 @@ test('Linux auth-recovery handles both legacy text 401 and modern Connect-to-Hos
   assert.equal(workspace.recovered, false)
   assert.deepEqual(workspace.invoked, [])
 })
+
+test('Linux first launch reconnects automatically once from the loopback origin, then leaves the choice to the user (#286)', async () => {
+  const vm = await import('node:vm')
+  const script = await read('launcher/linux/auth-recovery.js')
+  const storage = new Map()
+  const sessionStorage = {
+    getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+    setItem: (key, value) => { storage.set(key, String(value)) },
+    removeItem: (key) => { storage.delete(key) },
+  }
+  const load = async ({ authPage }) => {
+    const invoked = []
+    let domContentLoaded = null
+    let replaced = null
+    const makeElement = (tag) => {
+      const listeners = new Map()
+      return {
+        tag, textContent: '', hidden: false, disabled: false, type: '', children: [], attributes: new Map(),
+        append(...items) { this.children.push(...items) },
+        setAttribute(k, v) { this.attributes.set(k, v) },
+        addEventListener(name, fn) { listeners.set(name, fn) },
+        click() { listeners.get('click')?.() },
+      }
+    }
+    const context = vm.createContext({
+      document: {
+        body: {
+          textContent: authPage ? 'dsh web authentication required; reopen the URL printed by dsh web.' : 'DeepSeek Harness',
+          hasAttribute: () => false,
+          toggleAttribute: () => {},
+          replaceChildren(...items) { replaced = items },
+        },
+        createElement: makeElement,
+        querySelector: (selector) => (selector === '#root' && !authPage ? {} : null),
+        getElementById: () => null,
+        addEventListener: (event, fn) => { if (event === 'DOMContentLoaded') domContentLoaded = fn },
+      },
+      __TAURI__: { core: { invoke: async (cmd, payload) => { invoked.push({ cmd, payload }) } } },
+      sessionStorage,
+      queueMicrotask,
+      Promise,
+      Date,
+      Number,
+      String,
+    })
+    context.globalThis = context
+    vm.runInContext(script, context)
+    domContentLoaded?.()
+    await new Promise(resolve => setImmediate(resolve))
+    const button = replaced?.[1]?.children?.find(el => el.tag === 'button') ?? null
+    return { recovered: Boolean(replaced), invoked: invoked.length, buttonDisabled: button?.disabled ?? null }
+  }
+
+  const first = await load({ authPage: true })
+  assert.equal(first.recovered, true)
+  assert.equal(first.invoked, 1, 'first auth page reconnects without a click')
+  assert.equal(first.buttonDisabled, true)
+
+  const repeated = await load({ authPage: true })
+  assert.equal(repeated.recovered, true)
+  assert.equal(repeated.invoked, 0, 'a second auth page inside the guard window waits for the user')
+  assert.equal(repeated.buttonDisabled, false)
+
+  const workspace = await load({ authPage: false })
+  assert.equal(workspace.recovered, false)
+  assert.equal(workspace.invoked, 0)
+  assert.equal(storage.size, 0, 'reaching a non-auth page re-arms automatic reconnect')
+
+  const afterWorkspace = await load({ authPage: true })
+  assert.equal(afterWorkspace.invoked, 1)
+})
+
+test('Linux host bypasses desktop proxies for the loopback workspace and smokes the click-free first launch (#286)', async () => {
+  const [source, smoke] = await Promise.all([read('launcher/linux/src/main.rs'), read('scripts/smoke-linux-desktop-host.sh')])
+  assert.match(source, /LOOPBACK_PROXY_BYPASS: \[&str; 3\] = \["127\.0\.0\.1", "localhost", "::1"\]/)
+  assert.match(source, /fn main\(\) \{\s*\/\/[^\n]*\n\s*ensure_loopback_proxy_bypass\(\);/)
+  assert.match(source, /for key in \["no_proxy", "NO_PROXY"\]/)
+  assert.match(source, /DSH_PORTABLE_TEST_READY_PROBE/)
+  assert.match(source, /DSH_WORKSPACE_READY_PROBE_PASSED/)
+  assert.match(smoke, /DSH_PORTABLE_TEST_READY_PROBE=1/)
+  assert.match(smoke, /http_proxy=http:\/\/127\.0\.0\.1:9/)
+  assert.match(smoke, /no_proxy='127\.\*,localhost'/)
+  assert.match(smoke, /DSH_WORKSPACE_READY_PROBE_PASSED/)
+  assert.match(smoke, /env XDG_DATA_HOME="\$PROBE_WEB_DATA"/, 'first-launch probe uses a fresh WebKit profile')
+  assert.match(smoke, /XDG_DATA_HOME="\$RECOVERY_WEB_DATA" DSH_PORTABLE_SKIP_UPDATE_CHECK=1 DSH_PORTABLE_TEST_AUTH_RECOVERY=1/, 'stale-token phase does not inherit the probe cookie')
+  assert.ok(smoke.indexOf('DSH_WORKSPACE_READY_PROBE_PASSED') < smoke.indexOf('DSH_PORTABLE_TEST_AUTH_RECOVERY=1'), 'click-free probe runs before the stale-token phase')
+})

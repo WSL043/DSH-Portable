@@ -1214,6 +1214,39 @@ test('Linux extracts a verified update without relying on macOS ditto', async ()
   }
 })
 
+test('Linux reports a missing unzip as a coded, actionable error before staging anything', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-linux-update-nounzip-'))
+  const staged = path.join(root, 'operation', 'staged')
+  try {
+    const calls = []
+    await assert.rejects(extractUpdateArchive('/tmp/component.zip', staged, {
+      platform: 'linux',
+      exec: async (command, args) => {
+        calls.push({ command, args })
+        throw Object.assign(new Error('spawn unzip ENOENT'), { code: 'ENOENT' })
+      },
+    }), (error) => {
+      assert.equal(error.code, 'UPDATE_LINUX_UNZIP_MISSING')
+      assert.equal(error.cause?.code, 'ENOENT')
+      return true
+    })
+    assert.deepEqual(calls, [{ command: 'unzip', args: ['-Z1', '/tmp/component.zip'] }])
+    await assert.rejects(lstat(path.join(root, 'operation')), { code: 'ENOENT' })
+    const { classifyPortableError, portablePublicError } = await import('../launcher/diagnostic-policy.mjs')
+    const missing = Object.assign(new Error('Installing this update on Linux requires the system unzip command.'), { code: 'UPDATE_LINUX_UNZIP_MISSING' })
+    assert.equal(classifyPortableError(missing), 'UPDATE_LINUX_UNZIP_MISSING')
+    assert.match(portablePublicError(missing).message, /sudo apt install unzip/)
+
+    const other = Object.assign(new Error('unzip: bad zipfile'), { code: 9 })
+    await assert.rejects(extractUpdateArchive('/tmp/component.zip', staged, {
+      platform: 'linux',
+      exec: async () => { throw other },
+    }), (error) => error === other)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('download, extract, and transactional apply form one verified update path', { skip: process.platform !== 'win32' }, async () => {
   const fixture = await makeUpdateFixture()
   const source = path.join(fixture.root, 'component-source')

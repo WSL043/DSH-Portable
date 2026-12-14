@@ -5,6 +5,12 @@
   const TEST_READY_TYPE = 'dsh-portable/auth-recovery-ready';
   const RECONNECT_TYPE = 'dsh-portable/reconnect-workspace';
   const TEST_MARKER_TIMEOUT_MS = 30000;
+  const READY_PROBE_FLAG = '__DSH_PORTABLE_TEST_READY_PROBE__';
+  // The first navigation comes from the bundled tauri:// page, so WebKitGTK treats the token redirect as
+  // cross-site and withholds the SameSite=Strict auth cookie (#286). The same request issued from the
+  // loopback origin succeeds, so reconnect automatically once before asking the user to click.
+  const AUTO_RECONNECT_KEY = 'dsh-portable-auth-auto-reconnect-at';
+  const AUTO_RECONNECT_WINDOW_MS = 60000;
 
   let recoveryUi = null;
   let testClickScheduled = false;
@@ -19,6 +25,24 @@
     } catch (_) {
       // Session storage is only a test handoff hint; the user flow does not depend on it.
     }
+  }
+
+  function claimAutoReconnect() {
+    try {
+      const previous = Number(sessionStorage.getItem(AUTO_RECONNECT_KEY));
+      if (Number.isFinite(previous) && previous > 0 && Date.now() - previous < AUTO_RECONNECT_WINDOW_MS) return false;
+      sessionStorage.setItem(AUTO_RECONNECT_KEY, String(Date.now()));
+      return true;
+    } catch (_) {
+      // Without session storage a reconnect loop cannot be ruled out; leave the choice to the user.
+      return false;
+    }
+  }
+
+  function clearAutoReconnect() {
+    try {
+      sessionStorage.removeItem(AUTO_RECONNECT_KEY);
+    } catch (_) {}
   }
 
   function isPending() {
@@ -100,6 +124,7 @@
     recoveryUi = { button, status, error };
     globalThis.__DSH_PORTABLE_AUTH_RECOVERY__ = Object.freeze({ showError });
     button.addEventListener('click', () => {
+      if (button.disabled) return;
       button.disabled = true;
       button.textContent = bilingual('正在重新连接…', 'Reconnecting…');
       status.textContent = bilingual('正在获取新的工作台地址…', 'Requesting a fresh workspace address…');
@@ -114,6 +139,8 @@
 
     if (globalThis[TEST_FLAG] && !testClickScheduled) {
       testClickScheduled = true;
+      queueMicrotask(() => button.click());
+    } else if (claimAutoReconnect()) {
       queueMicrotask(() => button.click());
     }
   }
@@ -133,7 +160,8 @@
   }
 
   function reportWorkspaceReady() {
-    if (!globalThis[TEST_FLAG] || readyReported || !isPending()) return;
+    if (readyReported) return;
+    if (!globalThis[READY_PROBE_FLAG] && (!globalThis[TEST_FLAG] || !isPending())) return;
     const deadline = Date.now() + TEST_MARKER_TIMEOUT_MS;
     let settledFrames = 0;
     const sample = () => {
@@ -151,7 +179,9 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    const authRequired = isAuthRequiredPage();
     showRecoveryScreen();
+    if (!authRequired) clearAutoReconnect();
     reportWorkspaceReady();
   }, { once: true });
 })();
