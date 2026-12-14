@@ -218,6 +218,8 @@ jobs:
           name: official-desktop-channel-gates
           path: |
             build/orch-080/T28/contract/
+            !build/orch-080/T28/contract/work/
+            !build/orch-080/T28/contract/work/**
             build/orch-080/T28/e2e-evidence/
             build/orch-080/T28/input/
           if-no-files-found: warn

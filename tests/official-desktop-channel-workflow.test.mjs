@@ -65,7 +65,14 @@ test('a new scheduled candidate can publish only after fresh gates, with manual 
   assert.equal(cache.if, "github.event_name == 'push'");
   assert.match(cache.with.key, /needs\.resolve\.outputs\.identity.*hashFiles\(/);
   assert.ok(channel.jobs.gates.steps.some(step => step.name?.startsWith('Run the phase-2')));
-  assert.ok(channel.jobs.gates.steps.some(step => step.uses?.startsWith('actions/upload-artifact@')));
+  const uploadStep = channel.jobs.gates.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.ok(uploadStep);
+  assert.match(uploadStep.with.path, /!build\/orch-080\/T28\/contract\/work\/\*\*/);
+
+  const probeSource = await readFile(new URL('../experiments/official-payload/contract/run-contract-probe.ps1', import.meta.url), 'utf8');
+  assert.match(probeSource, /"version":"1","updates":\{"channel":"nightly","channelUnlocked":true\}/);
+  assert.match(probeSource, /"version":"1","updates":\{"channel":"stable"\}/);
+  assert.match(probeSource, /\$workPrefix\s*=\s*if\s*\(\$script:WorkPath\)/);
 });
 
 test('channel publishing uploads only the candidate and keeps immutable conflicts closed', async () => {

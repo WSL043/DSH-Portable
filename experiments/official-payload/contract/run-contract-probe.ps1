@@ -89,11 +89,31 @@ function Get-OfficialProcesses {
 }
 
 function Stop-ProbeProcesses {
-    if (-not $script:ProbeAppExe) { return }
-    $expected = [IO.Path]::GetFullPath($script:ProbeAppExe)
-    foreach ($process in Get-CimInstance Win32_Process -Filter "Name='DeepSeek Harness.exe'" -ErrorAction SilentlyContinue) {
-        if ($process.ExecutablePath -and [IO.Path]::GetFullPath($process.ExecutablePath).Equals($expected, [StringComparison]::OrdinalIgnoreCase)) {
+    $targets = @()
+    if ($script:ProbeAppExe) { $targets += [IO.Path]::GetFullPath($script:ProbeAppExe) }
+    $workPrefix = if ($script:WorkPath) { [IO.Path]::GetFullPath($script:WorkPath).TrimEnd('\') + '\' } else { $null }
+    if ($targets.Count -eq 0 -and -not $workPrefix) { return }
+    $stoppedPids = New-Object 'System.Collections.Generic.List[int]'
+    foreach ($process in Get-CimInstance Win32_Process -ErrorAction SilentlyContinue) {
+        if ($process.ProcessId -eq $PID) { continue }
+        $exeMatch = $false
+        if ($process.ExecutablePath) {
+            $fullExe = [IO.Path]::GetFullPath($process.ExecutablePath)
+            if ($targets | Where-Object { $fullExe.Equals($_, [StringComparison]::OrdinalIgnoreCase) }) { $exeMatch = $true }
+            elseif ($workPrefix -and $fullExe.StartsWith($workPrefix, [StringComparison]::OrdinalIgnoreCase)) { $exeMatch = $true }
+        }
+        $cmdMatch = $workPrefix -and $process.CommandLine -and $process.CommandLine.IndexOf($workPrefix, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $process.Name -notin @('pwsh.exe', 'powershell.exe')
+        if ($exeMatch -or $cmdMatch) {
             Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+            $stoppedPids.Add([int]$process.ProcessId)
+        }
+    }
+    if ($stoppedPids.Count -gt 0) {
+        $waitDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $waitDeadline) {
+            $stillAlive = @($stoppedPids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+            if ($stillAlive.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 150
         }
     }
 }
@@ -228,10 +248,13 @@ try {
     $dshHome = Join-Path $appData 'dsh-home'
     $electronData = Join-Path $appData 'electron'
     $null = New-Item -ItemType Directory -Path $dshHome, $electronData -Force
-    if ($UpdateChannel -eq 'stable') {
-        $desktopSettings = Join-Path $electronData 'desktop'
-        $null = New-Item -ItemType Directory -Path $desktopSettings
-        [IO.File]::WriteAllText((Join-Path $desktopSettings 'settings.json'), '{"updates":{"channel":"stable"}}')
+    $desktopSettings = Join-Path $electronData 'desktop'
+    $null = New-Item -ItemType Directory -Path $desktopSettings -Force
+    if ($UpdateChannel -eq 'nightly') {
+        # Official Desktop 0.3.0+ defaults to stable and resets unversioned nightly preferences unless version "1" and channelUnlocked are set.
+        [IO.File]::WriteAllText((Join-Path $desktopSettings 'settings.json'), '{"version":"1","updates":{"channel":"nightly","channelUnlocked":true}}')
+    } else {
+        [IO.File]::WriteAllText((Join-Path $desktopSettings 'settings.json'), '{"version":"1","updates":{"channel":"stable"}}')
     }
     $script:Input.appExe = $script:AppExe
     $script:Input.cacheRoot = $script:CachePath
