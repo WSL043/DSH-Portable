@@ -180,6 +180,8 @@ The AppImage keeps sessions, settings, plugins, and workspace in the sibling `DS
 
 The full-folder `DeepSeek-Herness` launcher is a Linux ELF. Some file managers show a generic executable icon; use the AppImage for desktop icons and application-menu integration.
 
+System dependencies: the window uses the system WebKitGTK 4.1 and the tray uses AppIndicator; installing DSH-Portable or core updates online needs the system `unzip` command. Most desktop distributions include them; on minimal systems or WSL install them as needed, for example on Ubuntu/Debian: `sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1 unzip`. When proxy variables such as `http_proxy` are set, the local workspace address (`127.0.0.1`, `localhost`) bypasses the proxy automatically.
+
 ## Offline deployment
 
 See the [offline deployment guide](offline-deployment-acceptance.md) for preparation, model requirements, and qualification boundaries. The Windows complete offline ZIP includes WebView2. Prepare model weights in advance for an offline model service.

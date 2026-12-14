@@ -182,6 +182,8 @@ AppImage 的会话、设置、插件和工作区保存在旁边的 `DSH-Portable
 
 完整便携目录中的 `DeepSeek-Herness` 是可直接运行的 Linux ELF；部分文件管理器会显示通用可执行文件图标。需要桌面图标和应用菜单集成时，请使用上面的 AppImage。
 
+系统依赖：窗口使用系统的 WebKitGTK 4.1，托盘使用 AppIndicator；在线安装 DSH-Portable 或内核更新时需要系统的 `unzip` 命令。多数桌面发行版已自带；精简系统或 WSL 可按需安装，例如 Ubuntu/Debian：`sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1 unzip`。设置了 `http_proxy` 等代理变量时，本机工作台地址（`127.0.0.1`、`localhost`）会自动绕过代理。
+
 ## 离线部署
 
 离线部署准备、模型要求与验收边界见[离线部署说明](offline-deployment-acceptance.md)。Windows 完整离线 ZIP 包含 WebView2。使用离线模型服务时需预先准备模型权重。

@@ -369,7 +369,9 @@ exit 0
         $start=[Diagnostics.ProcessStartInfo]::new($copy);$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.WindowStyle='Hidden';$start.WorkingDirectory=$root;$start.Arguments=$args
         $child=[Diagnostics.Process]::Start($start)
         try {
-          if(-not $child.WaitForExit(15000)){$child.Kill();throw ('Maintenance entry did not finish: '+$fixture.kind)}
+          # Hang guard only: recover-local-install runs two cold PowerShell engines, which exceeded 15 s on a loaded
+          # windows-latest runner (CI 49357719961). Completion and recorded operations remain asserted below.
+          if(-not $child.WaitForExit(60000)){$child.Kill();throw ('Maintenance entry did not finish: '+$fixture.kind)}
           $capture=Join-Path $root 'data/launcher/captured.jsonl'
           $records=if(Test-Path -LiteralPath $capture){@(Get-Content -LiteralPath $capture -Encoding UTF8 | ForEach-Object {$_|ConvertFrom-Json})}else{@()}
           $results+=@{kind=$fixture.kind;code=$child.ExitCode;continued=(Test-Path -LiteralPath (Join-Path $root 'data/launcher/fixture-supervise'));records=@($records)}
