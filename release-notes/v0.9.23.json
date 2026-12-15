@@ -1,0 +1,33 @@
+{
+  "version": "0.9.23",
+  "zh": {
+    "summary": "修复 Linux 首次启动免点击鉴权、桌面代理回环挂起与配置保存覆盖缺陷，完善 macOS/Windows/Linux 跨平台设置原子持久化与镜像/环境安全边界，并补充 Windows 首次运行 SmartScreen 扫描指引。",
+    "highlights": [
+      "修复 Linux 桌面宿主首次从 tauri:// 跳转到本地工作台时的 Cookie 跨站重定向循环（自动完成单次回环重连），在 WebKitGTK 启动前将 127.0.0.1、localhost、::1 合并入 no_proxy/NO_PROXY 以避免系统代理（如 no_proxy=127.*）拦截回环地址导致加载挂起，并为缺少 unzip 的在线更新补充 UPDATE_LINUX_UNZIP_MISSING 双语安装指引（#286）。",
+      "修复 Linux 原生宿主因 productUpdateCheckEnabled 与 updateCheckEnabled 字段并存导致启动自动更新检查失效及写盘抹除自定义配置（customUpdateMirror、便携缓存、关闭行为等）的问题。",
+      "统一 Windows、macOS、Linux 与 Node 桥接层的原子设置读写锁与 Windows NTFS 并发读重试机制，修复 macOS 原生宿主调用 CLI 时标准错误输出超过 64 KiB 的管道死锁并补齐回环代理绕过，同时统一多端自定义更新镜像 URL 与 Windows 带扩展名保留设备名（如 con.1、nul.env）校验边界。",
+      "在发行说明模板与中英文用户指南中补充 Windows 未签名下载包首次双击触发 SmartScreen / Mark-of-the-Web 扫描延迟的说明及一键解除锁定（Unblock-File）步骤（#284）。"
+    ],
+    "upgradeNotes": [
+      "Portable 与官方 DSH 内核继续独立更新；从旧版更新到 0.9.23 会完整保留现有会话数据、便携设置与已选内核（官方 0.3.0-rc.2 等已验收内核可直接在应用内「更新 → 内核版本」中切换）。"
+    ],
+    "acknowledgements": [
+      "感谢 @Diffused7245 在 Linux 环境持续复现并协助定位首次启动登录循环与代理回环问题（#286）；感谢 @Ethternet 协助验证并确认 Windows SmartScreen 下载标记导致的首次双击延迟原因（#284）。"
+    ]
+  },
+  "en": {
+    "summary": "Fixes Linux click-free first-launch authentication, loopback proxy hangs, and settings-overwrite bugs, hardens atomic settings persistence and mirror/environment validation boundaries across Windows, macOS, and Linux, and documents Windows SmartScreen first-run Unblock guidance.",
+    "highlights": [
+      "Completes the first-launch tauri://-to-loopback workspace cookie handshake automatically once on Linux, merges 127.0.0.1, localhost, and ::1 into no_proxy/NO_PROXY before WebKitGTK initializes so desktop HTTP proxies with glob exclusions (such as 127.*) never hang the local workspace, and adds bilingual UPDATE_LINUX_UNZIP_MISSING install guidance when unzip is absent (#286).",
+      "Fixes a Linux native host deserialization collision when productUpdateCheckEnabled and updateCheckEnabled coexist in launcher-settings.json, restoring automatic startup update checks and preserving custom mirror, portable cache, and close-behavior settings across writes.",
+      "Unifies locked atomic settings persistence and Windows NTFS concurrent-reader retries across Node, Windows, Linux, and macOS, eliminates a >64 KiB stderr pipe deadlock and adds loopback no_proxy bypass in the macOS host, and aligns 6-way custom update mirror URL and Windows reserved-device environment ID (con.1, nul.env) validation.",
+      "Documents Windows SmartScreen / Mark-of-the-Web first-launch scan delays on unsigned downloaded packages along with one-step Unblock / Unblock-File instructions in the release template and bilingual user guides (#284)."
+    ],
+    "upgradeNotes": [
+      "Portable and the official DSH core continue to update independently. Upgrading to 0.9.23 preserves your sessions, settings, and selected core (qualified cores including official 0.3.0-rc.2 remain available under Settings → Updates)."
+    ],
+    "acknowledgements": [
+      "Thanks to @Diffused7245 for reproducing and helping isolate the Linux first-launch auth loop and desktop proxy behavior (#286), and to @Ethternet for verifying the Windows SmartScreen Mark-of-the-Web first-launch delay (#284)."
+    ]
+  }
+}
