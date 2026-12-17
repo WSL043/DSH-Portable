@@ -129,6 +129,18 @@ try {
     await unlink(journal)
     await recovery('protect-installed-official', `6\n${officialIndex}\n0\n`, /RECOVERY_BUNDLE_PROTECTED[\s\S]*Exit code: 1/)
     assert.deepEqual(await readProfile(), manifestBefore)
+    const optionalOfficial = '@deepseek-ai/dsh-experimental-auto-review'
+    if (!manifestBefore.dsh.profile.bundles.includes(optionalOfficial)) {
+      const withOptionalOfficial = structuredClone(manifestBefore)
+      withOptionalOfficial.dsh.profile.bundles.push(optionalOfficial)
+      await writeFile(profile, JSON.stringify(withOptionalOfficial, null, 2))
+      await recovery('pause-installed-optional-official', `6\n${withOptionalOfficial.dsh.profile.bundles.length}\n0\n`, /"status":"paused"/)
+      assert.deepEqual(await readProfile(), manifestBefore)
+      await recovery('restore-installed-optional-official', '7\n1\n0\n', /"status":"restored"/)
+      assert.deepEqual(await readProfile(), withOptionalOfficial)
+      await writeFile(profile, JSON.stringify(manifestBefore, null, 2))
+      assert.deepEqual(JSON.parse(await readFile(journal, 'utf8')).pauses, [])
+    }
     await recovery('pause-installed-community', `6\n${communityIndex}\n0\n`, /"status":"paused"/)
     assert.deepEqual((await readProfile()).dependencies, manifestBefore.dependencies)
     assert.ok(!(await readProfile()).dsh.profile.bundles.includes(installedName))

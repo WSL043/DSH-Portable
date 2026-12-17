@@ -71,9 +71,11 @@ jobs:
           npm install --global "${{ steps.preview.outputs.packageManager }}"
           pnpm --dir upstream install --frozen-lockfile
           pnpm --dir upstream run build:official
+          node scripts/hydrate-official-native-bins.mjs --source upstream --output native-bin-hydration-receipt.json
           pnpm --dir upstream run release:pack --family dsh --out dist/npm --concurrency 8
           pnpm --dir upstream run release:pack --family vendor --out dist/npm-vendor --concurrency 8
           cp source-dependency-receipt.json upstream/dist/source-dependency-receipt.json
+          cp native-bin-hydration-receipt.json upstream/dist/native-bin-hydration-receipt.json
           mkdir -p upstream/dist/npm-landlock
           if [ '${{ steps.preview.outputs.landlockCount }}' = 1 ]; then
             pnpm --dir upstream/native/landlock-run/packages/entry pack --pack-destination "$PWD/upstream/dist/npm-landlock"
@@ -97,6 +99,7 @@ jobs:
           name: reviewed-runtime-build-evidence
           path: |
             source-dependency-receipt.json
+            native-bin-hydration-receipt.json
             upstream/dist/pnpm/report.json
             upstream/dist/pnpm/*.log
           if-no-files-found: warn
