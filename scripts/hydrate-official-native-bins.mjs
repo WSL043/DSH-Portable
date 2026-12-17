@@ -171,20 +171,30 @@ export async function verifyExtractedNativeHelperPackage(extractedPackageDir, ex
   return verifiedHelpers
 }
 
+function requiresPrebuiltCuaNativeBin(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version ?? '').trim())
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  return major > 0 || minor >= 3
+}
+
 export async function verifyStagedNativeHelpers(stagedAppDir, platform) {
   const cuaWinRoot = path.join(stagedAppDir, 'node_modules', '@deepseek-ai', 'dsh-cua-windows')
   const cuaMacRoot = path.join(stagedAppDir, 'node_modules', '@deepseek-ai', 'dsh-cua-macos')
   if (platform === 'windows' || platform === 'linux') {
     if (existsSync(path.join(cuaWinRoot, 'package.json'))) {
       const manifest = JSON.parse(await readFile(path.join(cuaWinRoot, 'package.json'), 'utf8'))
-      if (Array.isArray(manifest.files) && manifest.files.includes('native/bin')) {
+      if (Array.isArray(manifest.files) && manifest.files.includes('native/bin')
+          && (existsSync(path.join(cuaWinRoot, 'native', 'bin')) || requiresPrebuiltCuaNativeBin(manifest.version))) {
         await verifyExtractedNativeHelperPackage(cuaWinRoot, manifest.version)
       }
     }
   } else if (platform === 'macos') {
     if (existsSync(path.join(cuaMacRoot, 'package.json'))) {
       const manifest = JSON.parse(await readFile(path.join(cuaMacRoot, 'package.json'), 'utf8'))
-      if (Array.isArray(manifest.files) && manifest.files.includes('native/bin')) {
+      if (Array.isArray(manifest.files) && manifest.files.includes('native/bin')
+          && (existsSync(path.join(cuaMacRoot, 'native', 'bin')) || requiresPrebuiltCuaNativeBin(manifest.version))) {
         await verifyExtractedNativeHelperPackage(cuaMacRoot, manifest.version)
       }
     }
@@ -209,6 +219,7 @@ export async function hydrateOfficialNativeBins({
   const batchScratch = await mkdtemp(path.join(os.tmpdir(), 'dsh-native-bin-batch-'))
   try {
     const prepared = []
+    const skipped = []
     for (const [index, candidate] of candidates.entries()) {
       const scopeMatch = OFFICIAL_SCOPE_NAME.exec(candidate.name)
       assert.ok(scopeMatch, `Refusing non-official package name: ${candidate.name}`)
@@ -245,6 +256,20 @@ export async function hydrateOfficialNativeBins({
       const verboseLines = execFileSync('tar', ['-ztvf', tarballPath], { encoding: 'utf8', windowsHide: true, shell: false }).split(/\r?\n/)
       const pathLines = execFileSync('tar', ['-ztf', tarballPath], { encoding: 'utf8', windowsHide: true, shell: false }).split(/\r?\n/)
       validateTarballListing(verboseLines, pathLines)
+
+      // Pre-0.3.0 releases (e.g. 0.2.1-rc.5) list "native/bin" in package.json "files"
+      // before publishing prebuilt helpers in the official npm tarball. Skip only when
+      // the SHA-512-verified <0.3.0 tarball omits native/bin; 0.3.0+ always requires it.
+      const hasPublishedNativeBin = pathLines.some(line => line.trim().startsWith('package/native/bin/'))
+      if (!hasPublishedNativeBin && !requiresPrebuiltCuaNativeBin(candidate.version)) {
+        skipped.push({
+          name: candidate.name,
+          version: candidate.version,
+          integrity: meta.dist.integrity,
+          reason: 'not-in-official-tarball',
+        })
+        continue
+      }
 
       execFileSync('tar', ['-xzpf', tarballPath, '-C', extractDir], { encoding: 'utf8', windowsHide: true, shell: false })
       const extractedPkg = path.join(extractDir, 'package')
@@ -291,6 +316,7 @@ export async function hydrateOfficialNativeBins({
       schemaVersion: 1,
       hydratedCount: hydrated.length,
       packages: hydrated,
+      ...(skipped.length > 0 ? { skipped } : {}),
     }
   } finally {
     await rm(batchScratch, { recursive: true, force: true })
