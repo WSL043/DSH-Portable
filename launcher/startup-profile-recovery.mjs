@@ -7,10 +7,42 @@ const PACKAGE_NAME = /^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._
 const PROFILE_MANIFEST = 'data/dsh-home/profiles/web/package.json'
 const RECOVERY_JOURNAL = 'data/runtime/startup-profile-recovery.json'
 
+// Foundation web profile bundles and plugin-manager core packages required to boot
+// and manage the web workbench. Optional, experimental, connector, or non-web CLI/MCP
+// official bundles (such as @deepseek-ai/dsh-cua-mcp) added to profiles/web/package.json
+// are NOT in this set so DSH-Recovery can temporarily pause them when they break startup.
+export const PROTECTED_WEB_OFFICIAL_BUNDLES = new Set([
+  '@deepseek-ai/dsh-base',
+  '@deepseek-ai/dsh-web-app',
+  '@deepseek-ai/dsh-plugin-manager',
+  '@deepseek-ai/cordis-plugin-loader',
+  '@deepseek-ai/cordis-plugin-include',
+  '@deepseek-ai/dsh-api-gateway',
+  '@deepseek-ai/dsh-host-webserver',
+  '@deepseek-ai/dsh-client-modules',
+  '@deepseek-ai/dsh-client-ui-plugin-manager',
+  '@deepseek-ai/dsh-host-plugin-inventory',
+  '@deepseek-ai/dsh-typert-registry',
+  '@deepseek-ai/dsh-api-remotes',
+  '@deepseek-ai/dsh-api-remote-access',
+  '@deepseek-ai/cordis-plugin-timer',
+  '@deepseek-ai/dsh-client-connection',
+  '@deepseek-ai/dsh-host-frontend-static',
+  '@deepseek-ai/dsh-tools',
+  '@deepseek-ai/dsh-hmr',
+])
+
 function kindOf(name) {
   if (name.startsWith('@deepseek-ai/')) return 'official'
   if (name === '@wsl043/dsh-portable-desktop-bridge' || name === '@wsl043/dsh-portable-plugin-market') return 'portable'
   return 'community'
+}
+
+export function isProtectedWebStartupBundle(name, resolvedStatus) {
+  const kind = kindOf(name)
+  if (kind === 'portable') return true
+  if (kind === 'official' && resolvedStatus !== 'missing' && PROTECTED_WEB_OFFICIAL_BUNDLES.has(name)) return true
+  return false
 }
 
 async function manifestPath(layout) {
@@ -114,11 +146,9 @@ export async function pauseStartupProfileBundle(layout, index) {
   if (!Number.isSafeInteger(index) || index < 1 || !name || !PACKAGE_NAME.test(name)) {
     throw new Error('Select an active bundle from the recovery list.')
   }
-  const kind = kindOf(name)
-  const missingOfficial = kind === 'official'
-    && (await resolveBundle(layout, path.dirname(profile.filename), name)).status === 'missing'
-  if (kind !== 'community' && !missingOfficial) {
-    throw Object.assign(new Error('Only community plugins or an unavailable official bundle can be temporarily paused; Portable and installed official bundles are protected.'), { code: 'RECOVERY_BUNDLE_PROTECTED' })
+  const resolved = await resolveBundle(layout, path.dirname(profile.filename), name)
+  if (isProtectedWebStartupBundle(name, resolved.status)) {
+    throw Object.assign(new Error('Only community plugins, optional/extra official bundles, or an unavailable official bundle can be temporarily paused; Portable and required web foundation bundles are protected.'), { code: 'RECOVERY_BUNDLE_PROTECTED' })
   }
   const journal = await readJournal(layout)
   if (journal.pauses.some(item => item.name === name)) throw new Error('This plugin already has a pending recovery record.')

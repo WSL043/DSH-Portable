@@ -337,6 +337,13 @@ function Get-VersionRetentionPlan([string[]]$VersionNames, [string]$Current, [st
 
 # Bind ownership to the complete installed tree, including empty directories. A version-like
 # directory name or an old receipt alone does not authorize deleting user-added/changed files.
+# Official Desktop 0.3.0-rc.3+ enables Computer Use by default, whose shared Windows helper
+# (NativeExceptionLog.cs) appends dsh-cua-windows.log beside dsh-cua-windows.exe under
+# resources/app.asar.unpacked. Ignore only that exact regular-file path after reparse checks.
+function Test-IgnoredOfficialRuntimePayloadFile([string]$RelativePath) {
+    return $RelativePath -match '^resources/app\.asar\.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-(?:x64|arm64)/dsh-cua-windows\.log$'
+}
+
 function Get-PortablePayloadTreeHash([string]$Path) {
     Assert-PlainPath $Path
     $root = [IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -360,6 +367,7 @@ function Get-PortablePayloadTreeHash([string]$Path) {
                     $records.Add('d|' + $relative)
                     $pending.Push([IO.DirectoryInfo]$entry)
                 } else {
+                    if (Test-IgnoredOfficialRuntimePayloadFile $relative) { continue }
                     $fileInfo = [IO.FileInfo]$entry
                     $bufSize = if ($fileInfo.Length -ge 1048576) { 1048576 } else { 4096 }
                     $stream = [IO.FileStream]::new($fullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read, $bufSize, [IO.FileOptions]::SequentialScan)

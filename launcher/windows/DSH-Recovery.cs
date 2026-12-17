@@ -72,7 +72,7 @@ internal static class PortableRecovery
             Console.WriteLine("Recovery version: " + Assembly.GetExecutingAssembly().GetName().Version + "\n" + root);
             Console.WriteLine("不需要打开主界面。修复前请退出 Portable 并保留备份。\nNo desktop UI required. Exit Portable and keep a backup before repair.");
             while (true) {
-                Console.WriteLine("\n1 检查运行文件 / Check files\n2 诊断 / Diagnose\n3 修复可重建组件 / Repair generated components\n4 导出支持报告 / Export support report\n5 检查启动插件 / Check startup plugins\n6 暂停故障启动项 / Pause a community or unavailable official bundle\n7 恢复暂停项 / Restore a paused bundle\n0 退出 / Exit");
+                Console.WriteLine("\n1 检查运行文件 / Check files\n2 诊断 / Diagnose\n3 修复可重建组件 / Repair generated components\n4 导出支持报告 / Export support report\n5 检查启动插件 / Check startup plugins\n6 暂停故障启动项 / Pause a community, optional official, or unavailable bundle\n7 恢复暂停项 / Restore a paused bundle\n0 退出 / Exit");
                 string choice = Console.ReadLine();
                 if (choice == null || choice == "0") return 0;
                 if (choice == "1") { Check(root); continue; }

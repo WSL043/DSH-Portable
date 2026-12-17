@@ -67,7 +67,7 @@ export function portablePublicError(error) {
     DSH_DATA_IMPORT_PROFILE_BUSY: '插件配置仍有写入锁，未执行导入或恢复。请关闭插件安装操作后重试；不要直接删除未知锁文件。A plugin profile write lock is present. Close its installer and retry; do not delete unknown lock files.',
     DSH_DATA_IMPORT_BACKUP_MISSING: '导入恢复所需备份缺失，未删除当前数据。请保留目录并导出支持报告。An import recovery backup is missing. Current data was kept; preserve the folder and export a support report.',
     DSH_DATA_IMPORT_ROLLBACK_FAILED: '导入失败且回滚未完成。请保留当前目录与恢复备份，导出支持报告后再处理。Import failed and rollback is incomplete. Keep the current folder and recovery backups and export a support report.',
-    RECOVERY_BUNDLE_PROTECTED: '该组件受保护，未暂停。只能暂停社区插件或缺失的官方组件。This component is protected; only community plugins or unavailable official bundles can be paused.',
+    RECOVERY_BUNDLE_PROTECTED: '该基础组件受保护，未暂停。只能暂停社区插件、可选/附加官方组件或缺失的官方组件。This foundation component is protected; only community plugins, optional/extra official bundles, or unavailable official bundles can be paused.',
     RECOVERY_BUNDLE_UNAVAILABLE: '插件文件尚未恢复，已保持暂停。请先重新安装该插件，再恢复启动项。The plugin package is unavailable. Reinstall it before restoring the startup entry; it remains paused.',
     UPDATE_ROLLED_BACK: 'The update did not pass startup validation. The previous version was restored and restarted. Details were saved to the support log.',
     UPDATE_RECOVERY_FAILED: 'The update failed and the previous version could not be restarted. Reopen DSH-Portable and export a support report.',

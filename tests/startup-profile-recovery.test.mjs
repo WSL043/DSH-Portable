@@ -79,15 +79,46 @@ test('an unavailable official bundle can be isolated and only restored after its
   assert.equal(JSON.parse(await readFile(manifestFile, 'utf8')).dsh.profile.bundles.at(-1), paused.name)
 })
 
-test('the generated parent resolver counts as an installed official bundle', async t => {
-  const { layout, profile } = await fixture(t)
-  const packageRoot = path.join(path.dirname(profile), 'node_modules', '@deepseek-ai', 'dsh-experimental-agent-team-web-profile')
-  await mkdir(packageRoot, { recursive: true })
-  await writeFile(path.join(packageRoot, 'package.json'), '{"version":"0.1.7-alpha.2"}')
+test('the generated parent resolver counts as an installed bundle: foundation bundles stay protected while optional/extra official bundles (e.g. #292 @deepseek-ai/dsh-cua-mcp) can be paused and restored', async t => {
+  const { layout, manifestFile, profile } = await fixture(t)
+  const resolverModules = path.join(path.dirname(profile), 'node_modules', '@deepseek-ai')
+  for (const sub of ['dsh-base', 'dsh-experimental-agent-team-web-profile']) {
+    const packageRoot = path.join(resolverModules, sub)
+    await mkdir(packageRoot, { recursive: true })
+    await writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name: `@deepseek-ai/${sub}`, version: '0.3.0-rc.2' }))
+  }
+  const cuaMcpRoot = path.join(profile, 'node_modules', '@deepseek-ai', 'dsh-cua-mcp')
+  await mkdir(cuaMcpRoot, { recursive: true })
+  await writeFile(path.join(cuaMcpRoot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-cua-mcp', version: '0.3.0-rc.2' }))
+
+  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'))
+  manifest.dsh.profile.bundles.unshift('@deepseek-ai/dsh-base')
+  manifest.dsh.profile.bundles.push('@deepseek-ai/dsh-cua-mcp')
+  await writeFile(manifestFile, JSON.stringify(manifest))
+
   const result = await inspectStartupProfile(layout)
   assert.equal(result.status, 'ok')
-  assert.equal(result.bundles[3].status, 'resolver')
-  await assert.rejects(pauseStartupProfileBundle(layout, 4), /installed official bundles are protected/)
+  assert.equal(result.bundles[0].name, '@deepseek-ai/dsh-base')
+  assert.equal(result.bundles[0].status, 'resolver')
+  assert.equal(result.bundles[4].status, 'resolver')
+  assert.equal(result.bundles[5].name, '@deepseek-ai/dsh-cua-mcp')
+  assert.equal(result.bundles[5].status, 'profile')
+
+  await assert.rejects(pauseStartupProfileBundle(layout, 1), /required web foundation bundles are protected/)
+  await assert.rejects(pauseStartupProfileBundle(layout, 2), /required web foundation bundles are protected/)
+
+  const pausedMcp = await pauseStartupProfileBundle(layout, 6)
+  assert.equal(pausedMcp.status, 'paused')
+  assert.equal(pausedMcp.name, '@deepseek-ai/dsh-cua-mcp')
+  assert.equal(JSON.parse(await readFile(manifestFile, 'utf8')).dsh.profile.bundles.includes('@deepseek-ai/dsh-cua-mcp'), false)
+
+  const pausedOptional = await pauseStartupProfileBundle(layout, 5)
+  assert.equal(pausedOptional.status, 'paused')
+  assert.equal(pausedOptional.name, '@deepseek-ai/dsh-experimental-agent-team-web-profile')
+
+  assert.equal((await restoreStartupProfileBundle(layout, 2)).name, '@deepseek-ai/dsh-experimental-agent-team-web-profile')
+  assert.equal((await restoreStartupProfileBundle(layout, 1)).name, '@deepseek-ai/dsh-cua-mcp')
+  assert.deepEqual(JSON.parse(await readFile(manifestFile, 'utf8')).dsh.profile.bundles, manifest.dsh.profile.bundles)
 })
 
 test('recovery refuses stale indices and unsafe profile manifest links', async t => {

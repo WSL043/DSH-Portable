@@ -2,19 +2,27 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { parseArgs } from 'node:util'
 import { safeDataTarget } from '../launcher/data-paths.mjs'
 
-const root = process.argv[2] && path.resolve(process.argv[2])
-const output = process.argv[3] && path.resolve(process.argv[3])
+const cliArgs = parseArgs({
+  allowPositionals: true,
+  options: {
+    disposable: { type: 'boolean' },
+    'source-overlay': { type: 'boolean' },
+  },
+})
+const root = cliArgs.positionals[0] && path.resolve(cliArgs.positionals[0])
+const output = cliArgs.positionals[1] && path.resolve(cliArgs.positionals[1])
 assert.equal(process.platform, 'win32')
-assert.ok(root && output && process.argv.includes('--disposable'), 'requires a disposable product and evidence directory')
+assert.ok(root && output && cliArgs.values.disposable === true, 'requires a disposable product and evidence directory')
 await mkdir(output, { recursive: true })
 const env = { ...process.env, DSH_PORTABLE_RUNTIME_CACHE: path.join(root, 'acceptance-runtime-cache'),
   // The recovery check compares the profile before and after; the official market is covered by its own tests.
   DSH_PORTABLE_SKIP_UPDATE_CHECK: '1', DSH_PORTABLE_OFFICIAL_MARKET: '0' }
 for (const name of ['DSH_PORTABLE_STATE_ROOT', 'DSH_PORTABLE_RUNTIME_ROOT', 'DSH_PORTABLE_ENVIRONMENT']) delete env[name]
-if (process.argv.includes('--source-overlay')) env.DSH_PORTABLE_STARTUP_SOURCE_CACHE = '0'
-const evidence = { passed: false, sourceOverlay: process.argv.includes('--source-overlay'), cases: [] }
+if (cliArgs.values['source-overlay'] === true) env.DSH_PORTABLE_STARTUP_SOURCE_CACHE = '0'
+const evidence = { passed: false, sourceOverlay: cliArgs.values['source-overlay'] === true, cases: [] }
 const execute = (exe, args, input = '') => new Promise((resolve, reject) => {
   const child = spawn(exe, args, { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   let stdout = '', stderr = ''
@@ -129,6 +137,18 @@ try {
     await unlink(journal)
     await recovery('protect-installed-official', `6\n${officialIndex}\n0\n`, /RECOVERY_BUNDLE_PROTECTED[\s\S]*Exit code: 1/)
     assert.deepEqual(await readProfile(), manifestBefore)
+    const optionalOfficial = '@deepseek-ai/dsh-experimental-auto-review'
+    if (!manifestBefore.dsh.profile.bundles.includes(optionalOfficial)) {
+      const withOptionalOfficial = structuredClone(manifestBefore)
+      withOptionalOfficial.dsh.profile.bundles.push(optionalOfficial)
+      await writeFile(profile, JSON.stringify(withOptionalOfficial, null, 2))
+      await recovery('pause-installed-optional-official', `6\n${withOptionalOfficial.dsh.profile.bundles.length}\n0\n`, /"status":"paused"/)
+      assert.deepEqual(await readProfile(), manifestBefore)
+      await recovery('restore-installed-optional-official', '7\n1\n0\n', /"status":"restored"/)
+      assert.deepEqual(await readProfile(), withOptionalOfficial)
+      await writeFile(profile, JSON.stringify(manifestBefore, null, 2))
+      assert.deepEqual(JSON.parse(await readFile(journal, 'utf8')).pauses, [])
+    }
     await recovery('pause-installed-community', `6\n${communityIndex}\n0\n`, /"status":"paused"/)
     assert.deepEqual((await readProfile()).dependencies, manifestBefore.dependencies)
     assert.ok(!(await readProfile()).dsh.profile.bundles.includes(installedName))

@@ -180,6 +180,19 @@ if ($h1 -cne $h2) { throw 'Tree hash is non-deterministic' }
 $h3 = Get-PortablePayloadTreeHash $tree
 if ($h1 -ceq $h3) { throw 'Tree hash failed to detect 1-byte tamper' }
 
+# Official Desktop 0.3.0-rc.3+ CUA shared server runtime log must not invalidate payload receipt,
+# whereas any sibling or differently named log/file MUST still invalidate it.
+$cuaBin = Join-Path $tree 'resources\\app.asar.unpacked\\dsh\\node_modules\\@deepseek-ai\\dsh-cua-windows\\native\\bin\\win-x64'
+New-Item -ItemType Directory -Path $cuaBin -Force | Out-Null
+[IO.File]::WriteAllText((Join-Path $cuaBin 'dsh-cua-windows.exe'), 'exe-bytes')
+$hBeforeCuaLog = Get-PortablePayloadTreeHash $tree
+[IO.File]::WriteAllText((Join-Path $cuaBin 'dsh-cua-windows.log'), 'Startup Shared server PID 2788')
+$hAfterCuaLog = Get-PortablePayloadTreeHash $tree
+if ($hBeforeCuaLog -cne $hAfterCuaLog) { throw 'Official CUA shared-server runtime log unexpectedly invalidated payload tree hash' }
+[IO.File]::WriteAllText((Join-Path $cuaBin 'other.log'), 'unexpected')
+$hUnexpectedLog = Get-PortablePayloadTreeHash $tree
+if ($hBeforeCuaLog -ceq $hUnexpectedLog) { throw 'Unapproved log file inside CUA directory failed to invalidate payload tree hash' }
+
 # Mirror URL resolution & channel-aware index candidate selection
 $ghUrl = 'https://github.com/WSL043/DSH-Portable/releases/download/update-channel-desktop/index.json'
 $routes = @(Resolve-IndexMirrorUrls $ghUrl 'https://gh-proxy.example.com')
