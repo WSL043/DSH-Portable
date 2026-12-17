@@ -2,19 +2,27 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { parseArgs } from 'node:util'
 import { safeDataTarget } from '../launcher/data-paths.mjs'
 
-const root = process.argv[2] && path.resolve(process.argv[2])
-const output = process.argv[3] && path.resolve(process.argv[3])
+const cliArgs = parseArgs({
+  allowPositionals: true,
+  options: {
+    disposable: { type: 'boolean' },
+    'source-overlay': { type: 'boolean' },
+  },
+})
+const root = cliArgs.positionals[0] && path.resolve(cliArgs.positionals[0])
+const output = cliArgs.positionals[1] && path.resolve(cliArgs.positionals[1])
 assert.equal(process.platform, 'win32')
-assert.ok(root && output && process.argv.includes('--disposable'), 'requires a disposable product and evidence directory')
+assert.ok(root && output && cliArgs.values.disposable === true, 'requires a disposable product and evidence directory')
 await mkdir(output, { recursive: true })
 const env = { ...process.env, DSH_PORTABLE_RUNTIME_CACHE: path.join(root, 'acceptance-runtime-cache'),
   // The recovery check compares the profile before and after; the official market is covered by its own tests.
   DSH_PORTABLE_SKIP_UPDATE_CHECK: '1', DSH_PORTABLE_OFFICIAL_MARKET: '0' }
 for (const name of ['DSH_PORTABLE_STATE_ROOT', 'DSH_PORTABLE_RUNTIME_ROOT', 'DSH_PORTABLE_ENVIRONMENT']) delete env[name]
-if (process.argv.includes('--source-overlay')) env.DSH_PORTABLE_STARTUP_SOURCE_CACHE = '0'
-const evidence = { passed: false, sourceOverlay: process.argv.includes('--source-overlay'), cases: [] }
+if (cliArgs.values['source-overlay'] === true) env.DSH_PORTABLE_STARTUP_SOURCE_CACHE = '0'
+const evidence = { passed: false, sourceOverlay: cliArgs.values['source-overlay'] === true, cases: [] }
 const execute = (exe, args, input = '') => new Promise((resolve, reject) => {
   const child = spawn(exe, args, { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   let stdout = '', stderr = ''
