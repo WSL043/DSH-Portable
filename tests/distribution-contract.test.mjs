@@ -27,7 +27,7 @@ test('runtime dependency boundary includes only reviewed host components and the
     '@wsl043/dsh-portable-desktop-bridge': 'file:../desktop-bridge',
     '@wsl043/dsh-portable-plugin-market': 'file:vendor/dsh-portable-plugin-market',
     pnpm: '11.11.0',
-    semver: '7.8.5',
+    semver: '7.8.6',
   })
   const serialized = JSON.stringify(runtime)
   for (const forbidden of ['@yanxu', 'openai-codex', 'opencode-zen', 'GenericAgent']) {
@@ -95,7 +95,7 @@ test('committed npm lock resolves the exact reviewed DSH artifact', async () => 
     '@wsl043/dsh-portable-desktop-bridge': 'file:../desktop-bridge',
     '@wsl043/dsh-portable-plugin-market': 'file:vendor/dsh-portable-plugin-market',
     pnpm: upstream.pnpm.version,
-    semver: '7.8.5',
+    semver: '7.8.6',
   })
   const dsh = lockfile.packages['node_modules/@deepseek-ai/dsh']
   assert.equal(dsh.version, upstream.dsh.version)

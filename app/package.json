@@ -12,7 +12,7 @@
     "@wsl043/dsh-portable-desktop-bridge": "file:../desktop-bridge",
     "@wsl043/dsh-portable-plugin-market": "file:vendor/dsh-portable-plugin-market",
     "pnpm": "11.11.0",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "@deepseek-ai/dsh-atomic-write": "0.2.1-rc.5"
   },
   "overrides": {
@@ -33,7 +33,8 @@
     "zod@>=4 <4.6.7": "4.6.7",
     "undici@>=7 <7.30.1": "7.30.1",
     "undici@>=8 <8.12.2": "8.12.2",
-    "fast-uri@>=3 <3.1.9": "3.1.9"
+    "fast-uri@>=3 <3.1.9": "3.1.9",
+    "semver@>=7.0.0 <7.8.6": "7.8.6"
   },
   "allowScripts": {
     "@google/genai@2.21.0": true,
