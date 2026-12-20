@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
-import { patchNativeSettingsCommand, patchPortableUpdatesIcon, patchPluginSettingsNavigation, hasOfficialPluginManagement, patchPluginManagerActions } from '../scripts/patch-native-settings-command.mjs'
+import { patchNativeSettingsCommand, hasOfficialSectionIconSlot, patchPortableUpdatesIcon, patchPluginSettingsNavigation, hasOfficialPluginManagement, patchPluginManagerActions } from '../scripts/patch-native-settings-command.mjs'
 
 function pluginManagerFixture(refreshAction) {
   let source = '"plugins.bundle.config": { kind: "keyed" };\nclassName: PluginManagerPage_module_css_default.toolbar,\n\t\t\t\t\t\t\tchildren: [originalAction]'
@@ -268,6 +268,22 @@ test('Desktop and data adds its own monitor icon without changing existing tabs'
   assert.equal(context.icon('general'), 'existing')
   assert.equal(context.icon('portable-updates'), 'download')
   assert.equal(patchPortableUpdatesIcon(output), output)
+})
+
+test('patchPortableUpdatesIcon retires navIcon monkey-patching when official settings.section.icon slot is present', () => {
+  const modernWithNavIcon = `
+    function navIcon(id) { return "fallback"; }
+    const cell = renderSlot("settings.section.icon", { size: 16, active: row.id === active }, { only: row.id, fallback: navIcon(row.id) });
+  `
+  assert.equal(hasOfficialSectionIconSlot(modernWithNavIcon), true)
+  assert.equal(patchPortableUpdatesIcon(modernWithNavIcon), modernWithNavIcon)
+
+  // Even if upstream renames or deletes navIcon altogether, the public slot keeps builds clean.
+  const modernWithoutNavIcon = `
+    const cell = renderSlot(\`settings.section.icon\`, { size: 16, active: false }, { only: row.id });
+  `
+  assert.equal(hasOfficialSectionIconSlot(modernWithoutNavIcon), true)
+  assert.equal(patchPortableUpdatesIcon(modernWithoutNavIcon), modernWithoutNavIcon)
 })
 
 test('alpha.4 plugin manager toolbar with an extra hidden prop still gets the actions slot', () => {

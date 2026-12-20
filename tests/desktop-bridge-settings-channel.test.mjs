@@ -230,7 +230,8 @@ async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeF
     },
   }
   exports.apply(ctx)
-  const registration = registered.find(entry => entry.options.id === page)
+  const registration = registered.find(entry => entry.options.id === page && entry.options.name === slot)
+    ?? registered.find(entry => entry.options.id === page)
   assert.ok(registration, 'Portable settings registration is present')
   assert.equal(registration.options.name, slot, 'registration belongs to the requested public slot')
   return { harness, mount: () => harness.mount(registration.component), pageListeners,
@@ -942,5 +943,21 @@ test('footer and environment summary transitions preserve hook order and follow 
       assert.equal(new Set(mounted.hookCounts).size, 1, 'async visibility and language transitions keep the same hooks')
     } finally { mounted.unmount() }
     assert.equal(client.localeListeners.size, 0)
+  }
+})
+
+test('Portable settings and updates icons register through the official settings.section.icon public slot', async () => {
+  const portableIcon = await loadSettingsComponent(async () => jsonResponse({}), { page: 'portable', slot: 'settings.section.icon' })
+  const updatesIcon = await loadSettingsComponent(async () => jsonResponse({}), { page: 'portable-updates', slot: 'settings.section.icon' })
+  const portableMounted = portableIcon.mount()
+  const updatesMounted = updatesIcon.mount()
+  try {
+    assert.equal(portableMounted.tree.type, 'svg')
+    assert.equal(portableMounted.tree.props.width, 16)
+    assert.equal(portableMounted.tree.props.height, 16)
+    assert.equal(updatesMounted.tree.props.size, 16)
+  } finally {
+    portableMounted.unmount()
+    updatesMounted.unmount()
   }
 })
