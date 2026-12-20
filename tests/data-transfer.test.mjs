@@ -7,6 +7,7 @@ import test from 'node:test'
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 
 import { createDataArchive, inspectDataArchive, restoreDataArchive, restoreDataArchiveAllowingPluginFailure } from '../launcher/data-transfer.mjs'
+import { assertImportedSessionCompatibility } from '../launcher/session-import-preflight.mjs'
 import { layoutForRoot, projectKey } from '../launcher/portable-core.mjs'
 
 async function fixture() {
@@ -342,4 +343,33 @@ test('incompatible physical session modes fail before writes and cannot use plug
     assert.equal(validations, 0)
     assert.deepEqual(await snapshot(target.layout.dataDir), before)
   }
+})
+
+test('session import preflight parses real installed runtime Cordis patches (parseEntryYaml / entryListSchema)', async t => {
+  const projectRoot = path.resolve(import.meta.dirname, '..')
+  const appDir = path.join(projectRoot, 'app')
+  const dshBin = path.join(appDir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+  if (!existsSync(dshBin)) return t.skip('installed app runtime not present')
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-session-preflight-'))
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+  const layout = {
+    ...layoutForRoot(tempRoot),
+    appDir,
+    dshBin,
+    desktopBridgePatch: null,
+  }
+  await mkdir(path.join(layout.dshHome, 'sessions'), { recursive: true })
+  await mkdir(path.join(layout.dshHome, 'profiles', 'web'), { recursive: true })
+  const matching = await assertImportedSessionCompatibility(layout, [
+    { path: 'data/dsh-home/sessions/ws-a/session-1/session.jsonl.zstd', bytes: Buffer.from('zstd-frame') },
+  ])
+  assert.equal(matching.scope, 'runtime')
+  assert.equal(matching.compression, 'zstd')
+  assert.equal(matching.sessions, 1)
+  await assert.rejects(
+    assertImportedSessionCompatibility(layout, [
+      { path: 'data/dsh-home/sessions/ws-a/session-1/session.jsonl', bytes: Buffer.from('plain-line\n') },
+    ]),
+    { code: 'DSH_DATA_IMPORT_SESSION_INCOMPATIBLE' },
+  )
 })

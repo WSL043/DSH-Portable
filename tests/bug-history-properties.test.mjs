@@ -442,8 +442,13 @@ test('Property 8: market index cache & failover (v0.9.19) preserves TTL/SWR/coal
     assert.ok(burst.every(item => item.rev === 1), 'SWR serves cached rev 1 immediately')
     assert.equal(calls, 2, '10 concurrent SWR reads coalesce into exactly 1 background refresh')
     resolveSecond()
-    await new Promise(resolve => setTimeout(resolve, 40))
-    assert.equal((await swrMarket.fetchIndex(primary)).rev, 2)
+    let refreshed = null
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      refreshed = await swrMarket.fetchIndex(primary)
+      if (refreshed.rev === 2) break
+    }
+    assert.equal(refreshed?.rev, 2)
     assert.equal(calls, 2, 'fresh rev 2 served from cache without extra fetch')
   } finally {
     disposeSwr()

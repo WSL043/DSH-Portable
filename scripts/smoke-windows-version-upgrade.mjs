@@ -137,6 +137,7 @@ upgrade: try {
   await execFileAsync('tar.exe', ['-x', '-f', newArchive, '-C', targetSourceRoot, 'DSH-Portable/launcher', 'DSH-Portable/licenses/COMPONENTS.json'], {
     timeout: 5 * 60 * 1000, windowsHide: true,
   })
+  const targetComponents = JSON.parse(await readFile(path.join(targetSourceRoot, 'DSH-Portable', 'licenses', 'COMPONENTS.json'), 'utf8'))
   const { defaultsForProduct } = await import(pathToFileURL(path.join(targetSourceRoot, 'DSH-Portable', 'launcher', 'default-plugins.mjs')).href)
   expectedPluginVersions = Object.fromEntries(defaultsForProduct({ root: path.join(targetSourceRoot, 'DSH-Portable') }).map(plugin => [plugin.name, plugin.version]))
   await execFileAsync('tar.exe', ['-x', '-f', oldArchive, '-C', root], { timeout: 5 * 60 * 1000, windowsHide: true })
@@ -196,7 +197,14 @@ upgrade: try {
       || (oldComponents.releaseChannel === 'candidate' && fullManifestSource.releaseChannel === 'stable'),
     'only legacy candidate-to-stable migration or same-line upgrades are supported',
   )
-  if (fullManifestSource.dshVersion && oldComponents.dshVersion !== fullManifestSource.dshVersion) {
+  const canPreserveCoreAcrossUpgrade = Boolean(
+    oldComponents.dshVersion
+    && Number(oldComponents.shellContract) > 0
+    && Number(oldComponents.shellContract) === Number(targetComponents.shellContract)
+    && oldComponents.nodeVersion
+    && oldComponents.nodeVersion === targetComponents.nodeVersion,
+  )
+  if (fullManifestSource.dshVersion && oldComponents.dshVersion !== fullManifestSource.dshVersion && !canPreserveCoreAcrossUpgrade) {
     const installedComponents = path.join(destination, 'licenses', 'COMPONENTS.json')
     const before = await readFile(installedComponents, 'utf8')
     await assert.rejects(execFileAsync(path.join(targetSourceRoot, 'DSH-Portable', 'launcher', 'DSH-FullUpdater.exe'), [
@@ -346,7 +354,13 @@ upgrade: try {
   const newComponents = JSON.parse(await readFile(path.join(destination, 'licenses', 'COMPONENTS.json'), 'utf8'))
   assert.equal(newComponents.portableVersion, fullManifestSource.version)
   assert.equal(newComponents.shellSchema, componentManifestSource.requiredShellSchema)
-  assert.equal(newComponents.dshVersion, componentManifestSource.component.dshVersion)
+  const expectedDshVersion = oldComponents.dshVersion
+    && fullManifestSource.dshVersion
+    && oldComponents.dshVersion !== fullManifestSource.dshVersion
+    && canPreserveCoreAcrossUpgrade
+    ? oldComponents.dshVersion
+    : componentManifestSource.component.dshVersion
+  assert.equal(newComponents.dshVersion, expectedDshVersion)
   assert.equal(newComponents.runtimeLayout, 'capsule-v1')
   assert.ok((await stat(path.join(destination, 'runtime-capsule.json'))).isFile())
   assert.ok((await stat(path.join(destination, 'runtime', 'DSH-App.dshpack'))).isFile())

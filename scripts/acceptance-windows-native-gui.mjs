@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { dismissOfficialOnboardingExpression } from './lib/official-onboarding.mjs'
 import { createReadStream, existsSync } from 'node:fs'
 import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import http from 'node:http'
@@ -674,50 +675,73 @@ async function waitForNativeWorkspace(client) {
     'bridge and settings readiness',
     90000,
   )
-  // Dismiss keyless onboarding dialog if present so settings interactions are unobstructed.
-  await evaluate(client, `(() => {
-    const closeNames = { 'Get started': 'Close', '开始使用': '关闭' }
-    for (const dialog of document.querySelectorAll('[role="dialog"]')) {
-      const label = (dialog.getAttribute('aria-label') || '').trim()
-      const closeLabel = closeNames[label]
-      if (!closeLabel) continue
-      const btn = [...dialog.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') || item.textContent || '').trim() === closeLabel)
-      if (btn) { btn.click(); return true }
+  // Dismiss keyless first-run onboarding prompts (Preview Notice -> Get started) if they mount.
+  // On cold keyless start, Preview Notice can mount 3-4s after #root; wait long enough to catch it,
+  // and exit immediately once the terminal Get started step has been dismissed.
+  const deadline = Date.now() + 15000
+  let quietTicks = 0
+  let sawOnboarding = false
+  while (Date.now() < deadline) {
+    const onboarding = await evaluate(client, dismissOfficialOnboardingExpression)
+    if (onboarding?.clicked) {
+      sawOnboarding = true
+      quietTicks = 0
+      if (onboarding.terminal) break
+    } else {
+      quietTicks += 1
+      if (quietTicks >= (sawOnboarding ? 15 : 50)) break
     }
-    return false
-  })()`)
+    await delay(100)
+  }
 }
 
 async function openSettingsSection(client, sectionId) {
-  await evaluate(client, `(() => {
-    const target = ${JSON.stringify(sectionId)};
-    if (window.__DSH_PORTABLE_SETTINGS__?.open) {
-      window.__DSH_PORTABLE_SETTINGS__.open(target);
-      return true;
-    }
-    window.dispatchEvent(new CustomEvent('dsh-portable/open-settings', { detail: { section: target } }));
-    return true;
-  })()`)
-  await waitForValue(
-    client,
-    `Boolean(document.querySelector('[data-shortcut-modal="settings"][role="dialog"]'))`,
-    Boolean,
-    `settings dialog (${sectionId})`,
-    15000,
-  )
-  // Also click the matching nav cell via DOM when switching sections so React state transitions through real UI clicks.
   const navLabels = sectionId === 'portable-updates'
     ? ['Updates', '更新']
-    : ['Desktop & data', '桌面与数据']
-  await evaluate(client, `(() => {
-    const labels = ${JSON.stringify(navLabels)};
-    const dialog = document.querySelector('[data-shortcut-modal="settings"][role="dialog"]');
-    if (!dialog) return false;
-    const btn = [...dialog.querySelectorAll('nav button')].find(item => labels.includes((item.textContent || '').trim()));
-    if (!btn) return false;
-    btn.click();
-    return true;
-  })()`)
+    : ['Desktop & data', '桌面与数据', '画面とデータ']
+  const deadline = Date.now() + 25000
+  let lastDiagnostic = null
+  while (Date.now() < deadline) {
+    const onboarding = await evaluate(client, dismissOfficialOnboardingExpression)
+    if (onboarding?.clicked) {
+      await delay(150)
+      continue
+    }
+    const dialogPresent = await evaluate(client, `Boolean(document.querySelector('[data-shortcut-modal="settings"][role="dialog"]'))`)
+    if (!dialogPresent) {
+      await evaluate(client, `(() => {
+        const target = ${JSON.stringify(sectionId)};
+        if (window.__DSH_PORTABLE_SETTINGS__?.open) {
+          window.__DSH_PORTABLE_SETTINGS__.open(target);
+          return true;
+        }
+        window.dispatchEvent(new CustomEvent('dsh-portable/open-settings', { detail: { section: target } }));
+        return true;
+      })()`)
+      await delay(150)
+      continue
+    }
+    const clicked = await evaluate(client, `(() => {
+      const labels = ${JSON.stringify(navLabels)};
+      const dialog = document.querySelector('[data-shortcut-modal="settings"][role="dialog"]');
+      if (!dialog) return { ok: false, reason: 'no-dialog' };
+      const buttons = [...dialog.querySelectorAll('nav button, button')];
+      const btn = buttons.find(item => labels.includes((item.textContent || '').trim()) && item.getBoundingClientRect().width > 0);
+      if (!btn) {
+        return {
+          ok: false,
+          reason: 'no-nav-button',
+          buttons: buttons.map(item => (item.textContent || '').trim()).filter(Boolean).slice(0, 20),
+        };
+      }
+      btn.click();
+      return { ok: true };
+    })()`)
+    if (clicked?.ok) return
+    lastDiagnostic = clicked
+    await delay(150)
+  }
+  throw new Error(`Timed out waiting for settings nav (${sectionId}); latest=${JSON.stringify(lastDiagnostic)}`)
 }
 
 async function waitForPortableSettingsLoaded(client, selector) {
@@ -1106,12 +1130,21 @@ export async function runAcceptance(options = {}) {
         }
         return res;
       };
+      const enableDeadline = Date.now() + 8000;
+      while (trigger.disabled && Date.now() < enableDeadline) await new Promise(r => setTimeout(r, 50));
       trigger.click();
-      await new Promise(resolve => setTimeout(resolve, 120));
-      const optionLabels = ['On', '开启'];
-      const candidates = [...document.querySelectorAll('[role="menuitem"],[role="option"],[role="menu"] button')];
-      const target = candidates.find(item => optionLabels.includes((item.textContent || '').trim()));
-      if (!target) throw new Error('missing On menu item for keepCacheInPortableFolder');
+      const optionLabels = ['On', '开启', 'オン'];
+      let target = null;
+      const menuDeadline = Date.now() + 3000;
+      while (!target && Date.now() < menuDeadline) {
+        const candidates = [...document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"],[role="menu"] button')];
+        target = candidates.find(item => optionLabels.includes((item.textContent || '').trim()));
+        if (!target) await new Promise(r => setTimeout(r, 50));
+      }
+      if (!target) {
+        const seen = [...document.querySelectorAll('[role="menu"] *')].map(el => el.getAttribute?.('role') + ':' + (el.textContent || '').trim()).filter(Boolean).slice(0, 15);
+        throw new Error('missing On menu item for keepCacheInPortableFolder; disabled=' + trigger.disabled + ' expanded=' + trigger.getAttribute('aria-expanded') + ' seen=' + JSON.stringify(seen));
+      }
       target.click();
       const deadline = Date.now() + 8000;
       while (settingsStatus === 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 50));
@@ -1239,7 +1272,7 @@ export async function runAcceptance(options = {}) {
       const toggle = document.querySelector('[data-dsh-portable-field="keepCacheInPortableFolder"]');
       return { toggleText: (toggle?.textContent || '').trim() };
     })()`)
-    assert.ok(['On', '开启'].includes(gui02PortableUi.toggleText), `keepCacheInPortableFolder must render ON after restart, got "${gui02PortableUi.toggleText}"`)
+    assert.ok(['On', '开启', 'オン'].includes(gui02PortableUi.toggleText), `keepCacheInPortableFolder must render ON after restart, got "${gui02PortableUi.toggleText}"`)
 
     await openSettingsSection(activeSession.client, 'portable-updates')
     await waitForPortableSettingsLoaded(activeSession.client, 'input[data-dsh-portable-field="customUpdateMirror"]')
@@ -1559,7 +1592,7 @@ internal static class BootstrapWebViewProbe {
     await waitForPortableSettingsLoaded(activeSession.client, 'input[data-dsh-portable-field="customUpdateMirror"]')
     await evaluate(activeSession.client, `(() => {
       const dialog = document.querySelector('[data-shortcut-modal="settings"][role="dialog"]');
-      const btn = [...(dialog?.querySelectorAll('button') || [])].find(item => ['Check for updates', '检查更新'].includes((item.textContent || '').trim()));
+      const btn = [...(dialog?.querySelectorAll('button') || [])].find(item => ['Check for updates', '检查更新', '更新を確認'].includes((item.textContent || '').trim()));
       if (!btn) throw new Error('missing Check for updates button in Updates settings');
       btn.click();
       return true;
