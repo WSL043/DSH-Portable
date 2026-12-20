@@ -8,7 +8,11 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { hydrateOfficialNativeBins, validateTarballListing } from '../scripts/hydrate-official-native-bins.mjs'
+import {
+  assertCompatibleHelperManifestVersion,
+  hydrateOfficialNativeBins,
+  validateTarballListing,
+} from '../scripts/hydrate-official-native-bins.mjs'
 
 function sha256Hex(content) {
   return createHash('sha256').update(content).digest('hex')
@@ -245,4 +249,17 @@ test('hydrateOfficialNativeBins skips pre-0.3.0 packages whose official npm tarb
     files: ['lib/index.js', 'native/bin'],
   }))
   await assert.rejects(hydrateOfficialNativeBins({ sourceRoot: root, registryOrigin }), /missing native\/bin/)
+})
+
+test('assertCompatibleHelperManifestVersion accepts buildKey-cached earlier rc in same minor line and rejects future or cross-minor versions', () => {
+  const validBuildKey = '564ca57b7a44b4ca5d6100676700b53cb6fe27ab51fff6985071f9acfe224899'
+  assert.doesNotThrow(() => assertCompatibleHelperManifestVersion({ version: '0.3.0-rc.4', buildKey: validBuildKey }, '0.3.0-rc.4', 'macOS'))
+  assert.doesNotThrow(() => assertCompatibleHelperManifestVersion({ version: '0.3.0-rc.3', buildKey: validBuildKey }, '0.3.0-rc.4', 'macOS'))
+  assert.doesNotThrow(() => assertCompatibleHelperManifestVersion({ version: '0.3.0-rc.3', buildKey: validBuildKey }, '0.3.0', 'macOS'))
+  // Without buildKey, an earlier helper version must still fail closed.
+  assert.throws(() => assertCompatibleHelperManifestVersion({ version: '0.3.0-rc.3' }, '0.3.0-rc.4', 'macOS'), /version mismatch/)
+  // Future or cross-minor versions must fail closed even with a buildKey.
+  assert.throws(() => assertCompatibleHelperManifestVersion({ version: '0.3.0-rc.5', buildKey: validBuildKey }, '0.3.0-rc.4', 'macOS'), /version mismatch/)
+  assert.throws(() => assertCompatibleHelperManifestVersion({ version: '0.2.3-alpha.4', buildKey: validBuildKey }, '0.3.0-rc.4', 'macOS'), /version mismatch/)
+  assert.throws(() => assertCompatibleHelperManifestVersion({ version: '0.3.0-rc.4', buildKey: 'not-hex' }, '0.3.0-rc.4', 'macOS'), /invalid buildKey/)
 })

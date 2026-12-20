@@ -2487,6 +2487,26 @@ window.__ModuleLoader__.load({
             ctx.slots.inject('settings.section', () => ctx.slots.register({
               name: 'settings.section', id: 'portable-updates', order: 1, label: () => copy[localeOf(ctx)].updates,
             }, UpdatesSection))
+            const DesktopSectionIcon = props => React.createElement('svg', {
+              width: props?.size ?? 16,
+              height: props?.size ?? 16,
+              viewBox: '0 0 16 16',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.25,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+              'aria-hidden': true,
+            }, React.createElement('path', { d: 'M2.5 2.5h11v8h-11zM8 10.5v3m-3 0h6' }))
+            const UpdatesSectionIcon = props => React.createElement(primitives.IconDownloadOutline16, {
+              size: props?.size ?? 16,
+            })
+            ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+              name: 'settings.section.icon', id: 'portable',
+            }, DesktopSectionIcon))
+            ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+              name: 'settings.section.icon', id: 'portable-updates',
+            }, UpdatesSectionIcon))
             const UpdateAction = props => PortableUpdateAction({ ...props, primitives, ctx })
             ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
               name: 'sidebar.footer.action', id: 'portable-update', order: 80, label: () => copy[localeOf(ctx)].updateReady,
