@@ -96,5 +96,5 @@ take over a stale lock or repair an interrupted migration.
   verify the old link's destination and the data at the new target, then remove **only the old link**
   and run the migration command to reconnect. No automatic retargeting is performed.
 - `%LOCALAPPDATA%\electron\Cache` is intentionally not redirected: it is a shared cache used by all
-  Electron applications, not plugin data. External CLI homes (`~/.codex`, `~/.claude`) and browser
+  Electron applications, not plugin data. External CLI homes (such as `~/.codex`) and browser
   profiles are also out of scope.

@@ -1,10 +1,9 @@
 /**
  * Custom plugin groups (Roadmap #60): user-defined named collections of
  * installed plugins whose enable/disable state can be switched as a unit —
- * borrowing the "group by capability, toggle as one" idea from Claude
- * Desktop's skill management. Membership lives in state.json and is the
- * only durable truth: a group's switch state is always derived from its
- * members and never persisted itself.
+ * following a "group by capability, toggle as one" design. Membership lives
+ * in state.json and is the only durable truth: a group's switch state is
+ * always derived from its members and never persisted itself.
  *
  * Pure CRUD over the caller-owned state objects; routes.ts persists after
  * each mutation and applies the live toggles for the batch action.
