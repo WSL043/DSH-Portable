@@ -113,7 +113,14 @@ export function patchPluginSettingsNavigation(source) {
             }, [activeId]);`, 'plugin settings navigation seam changed upstream')
 }
 
+export function hasOfficialSectionIconSlot(source) {
+  return /\brenderSlot\s*\(\s*["'`]settings\.section\.icon["'`]/u.test(source)
+}
+
 export function patchPortableUpdatesIcon(source) {
+  // Modern DSH cores (0.2.3-alpha.4+) render `settings.section.icon` directly;
+  // desktop-bridge registers portable and portable-updates icons through that public slot.
+  if (hasOfficialSectionIconSlot(source)) return source
   const marker = 'dsh-portable-updates-nav-icon-v1'
   const seam = source.match(/\bfunction navIcon\(id\)\s*\{/u)?.[0]
   if (!seam) throw new Error('settings navigation icon seam changed upstream: expected 1 match, found 0')

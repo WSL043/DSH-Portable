@@ -102,6 +102,58 @@ async function assertPlainTree(root) {
   }
 }
 
+function parseSemver(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*))?$/.exec(String(version ?? '').trim())
+  if (!match) return null
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split('.').map(part => (/^\d+$/.test(part) ? Number(part) : part)) : [],
+  }
+}
+
+function compareSemver(left, right) {
+  for (const field of ['major', 'minor', 'patch']) {
+    if (left[field] !== right[field]) return left[field] - right[field]
+  }
+  const a = left.prerelease
+  const b = right.prerelease
+  if (a.length === 0 && b.length === 0) return 0
+  if (a.length === 0) return 1
+  if (b.length === 0) return -1
+  const len = Math.max(a.length, b.length)
+  for (let i = 0; i < len; i += 1) {
+    if (i >= a.length) return -1
+    if (i >= b.length) return 1
+    if (a[i] === b[i]) continue
+    if (typeof a[i] === 'number' && typeof b[i] === 'number') return a[i] - b[i]
+    if (typeof a[i] === 'number') return -1
+    if (typeof b[i] === 'number') return 1
+    return String(a[i]).localeCompare(String(b[i]))
+  }
+  return 0
+}
+
+export function assertCompatibleHelperManifestVersion(helper, expectedVersion, label) {
+  const actualRaw = String(helper?.version ?? '')
+  if (helper?.buildKey !== undefined) {
+    assert.match(String(helper.buildKey), SHA256_HEX, `${label} cua-helper.json has invalid buildKey: ${helper.buildKey}`)
+  }
+  if (actualRaw === expectedVersion) return
+  const actual = parseSemver(actualRaw)
+  const expected = parseSemver(expectedVersion)
+  assert.ok(actual && expected, `${label} cua-helper.json version mismatch: ${actualRaw} !== ${expectedVersion}`)
+  // Upstream caches signed native CUA helpers by content-addressed buildKey; a newer patch/rc
+  // tarball in the same major.minor line legitimately carries the unchanged helper's build version.
+  const sameMinorLine = actual.major === expected.major && actual.minor === expected.minor
+  const hasBuildKey = typeof helper?.buildKey === 'string' && SHA256_HEX.test(helper.buildKey)
+  assert.ok(
+    sameMinorLine && hasBuildKey && compareSemver(actual, expected) <= 0,
+    `${label} cua-helper.json version mismatch: ${actualRaw} !== ${expectedVersion}`,
+  )
+}
+
 export async function verifyExtractedNativeHelperPackage(extractedPackageDir, expectedVersion) {
   const nativeBinDir = path.join(extractedPackageDir, 'native', 'bin')
   assert.equal(existsSync(nativeBinDir), true, `Official npm package is missing native/bin: ${extractedPackageDir}`)
@@ -111,7 +163,7 @@ export async function verifyExtractedNativeHelperPackage(extractedPackageDir, ex
   const rootHelperPath = path.join(extractedPackageDir, 'cua-helper.json')
   if (existsSync(rootHelperPath)) {
     const helper = JSON.parse(await readFile(rootHelperPath, 'utf8'))
-    assert.equal(helper.version, expectedVersion, `macOS cua-helper.json version mismatch: ${helper.version} !== ${expectedVersion}`)
+    assertCompatibleHelperManifestVersion(helper, expectedVersion, 'macOS')
     assert.ok(Array.isArray(helper.applications) && helper.applications.length > 0, 'macOS cua-helper.json has no applications')
     for (const app of helper.applications) {
       assert.match(String(app?.architecture ?? ''), /^(?:arm64|x64)$/, `Unsupported macOS helper architecture: ${app?.architecture}`)
@@ -143,7 +195,7 @@ export async function verifyExtractedNativeHelperPackage(extractedPackageDir, ex
     const helperPath = path.join(archDir, 'cua-helper.json')
     assert.equal(existsSync(helperPath), true, `Windows native helper directory is missing cua-helper.json: ${archDir}`)
     const helper = JSON.parse(await readFile(helperPath, 'utf8'))
-    assert.equal(helper.version, expectedVersion, `Windows cua-helper.json version mismatch: ${helper.version} !== ${expectedVersion}`)
+    assertCompatibleHelperManifestVersion(helper, expectedVersion, 'Windows')
     assert.match(String(helper.sha256 ?? ''), SHA256_HEX, 'Windows cua-helper.json missing executable sha256')
     const exeSafe = safePosixRelative(String(helper.executable ?? ''))
     assert.ok(exeSafe && !exeSafe.includes('/'), `Invalid Windows CUA executable name: ${helper.executable}`)
