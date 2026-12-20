@@ -291,7 +291,23 @@ async function main() {
     if (engine) {
       assert.deepEqual(JSON.parse(await readFile(profileManifestFile, 'utf8')).dependencies, originalDependencies,
         'core upgrade preserves the installed plugin dependencies')
-      const response = await fetch(new URL('/dsh-market/installed', status.url), { signal: AbortSignal.timeout(15000) })
+      let cookie = ''
+      let authUrl = status.url
+      for (let hop = 0; hop < 3; hop += 1) {
+        const authRes = await fetch(authUrl, { redirect: 'manual', headers: cookie ? { cookie } : undefined, signal: AbortSignal.timeout(15000) })
+        const setCookies = typeof authRes.headers.getSetCookie === 'function'
+          ? authRes.headers.getSetCookie()
+          : (authRes.headers.get('set-cookie') ? [authRes.headers.get('set-cookie')] : [])
+        const pairs = setCookies.map(v => String(v).split(';', 1)[0].trim()).filter(v => /^[^=;\s]+=[^;]*$/.test(v))
+        if (pairs.length > 0) cookie = pairs.join('; ')
+        const loc = authRes.headers.get('location')
+        if (!loc || ![301, 302, 303, 307, 308].includes(authRes.status)) break
+        authUrl = new URL(loc, authUrl).href
+      }
+      const response = await fetch(new URL('/dsh-market/installed', status.url), {
+        headers: cookie ? { cookie } : undefined,
+        signal: AbortSignal.timeout(15000),
+      })
       assert.equal(response.ok, true, 'plugin management remains available after core upgrade')
       const plugins = await response.json()
       for (const plugin of installed.defaultPlugins ?? []) {

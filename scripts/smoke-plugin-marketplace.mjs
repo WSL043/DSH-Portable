@@ -56,10 +56,36 @@ async function runCli(...args) {
   return lastJsonLine(stdout)
 }
 
-async function getJson(base, pathname, attempts = 1) {
+async function acquireSessionCookie(baseUrl) {
+  let current = baseUrl
+  let cookie = ''
+  for (let hop = 0; hop < 3; hop += 1) {
+    const response = await fetch(current, {
+      redirect: 'manual',
+      headers: cookie ? { cookie } : undefined,
+      signal: AbortSignal.timeout(15_000),
+    })
+    const setCookies = typeof response.headers.getSetCookie === 'function'
+      ? response.headers.getSetCookie()
+      : (response.headers.get('set-cookie') ? [response.headers.get('set-cookie')] : [])
+    const pairs = setCookies
+      .map(value => String(value).split(';', 1)[0].trim())
+      .filter(value => /^[^=;\s]+=[^;]*$/.test(value))
+    if (pairs.length > 0) cookie = pairs.join('; ')
+    const location = response.headers.get('location')
+    if (!location || ![301, 302, 303, 307, 308].includes(response.status)) break
+    current = new URL(location, current).href
+  }
+  return cookie
+}
+
+async function getJson(base, pathname, attempts = 1, cookie = '') {
   let last
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const response = await fetch(new URL(pathname, base), { signal: AbortSignal.timeout(40_000) })
+    const response = await fetch(new URL(pathname, base), {
+      headers: cookie ? { cookie } : undefined,
+      signal: AbortSignal.timeout(40_000),
+    })
     const body = await response.json().catch(() => ({}))
     if (response.ok) return body
     last = new Error(`${pathname} returned HTTP ${response.status}: ${JSON.stringify(body)}`)
@@ -86,13 +112,14 @@ try {
   const host = await runCli('start', '--no-browser')
   assert.ok(['started', 'already-running'].includes(host.status), `unexpected start status: ${host.status}`)
   running = true
+  const sessionCookie = await acquireSessionCookie(host.url)
 
-  const status = await getJson(host.url, '/dsh-market/status')
+  const status = await getJson(host.url, '/dsh-market/status', 1, sessionCookie)
   assert.equal(status.version, marketManifest.version)
   assert.equal(status.restart, false, 'the Portable shell owns restart and update lifecycle')
   assert.equal(status.pnpm === true || status.pnpm?.available === true, true, 'the market must see Portable bundled pnpm')
 
-  const installed = await getJson(host.url, '/dsh-market/installed')
+  const installed = await getJson(host.url, '/dsh-market/installed', 1, sessionCookie)
   assert.equal(installed.profile, 'web')
   assert.equal(typeof installed.installed, 'object')
   for (const plugin of productDefaults) {
@@ -108,7 +135,7 @@ try {
       `${plugin.name} must enter its declared plugin lifecycle after offline installation`,
     )
   }
-  const updates = await getJson(host.url, '/dsh-market/updates?force=1', 3)
+  const updates = await getJson(host.url, '/dsh-market/updates?force=1', 3, sessionCookie)
   for (const plugin of productDefaults) {
     const defaultUpdate = updates.updates?.[plugin.name]
     assert.equal(defaultUpdate?.kind, 'npm', `${plugin.name} is outside the market update lifecycle`)
@@ -135,7 +162,7 @@ try {
     windowsHide: true,
     maxBuffer: 8 * 1024 * 1024,
   })
-  const catalog = await getJson(host.url, '/dsh-market/registry', 3)
+  const catalog = await getJson(host.url, '/dsh-market/registry', 3, sessionCookie)
   const plugins = catalog.registry?.plugins
   assert.ok(Array.isArray(plugins) && plugins.length >= 1_000, 'the normalized live catalog is unexpectedly small')
   assert.ok(plugins.some(plugin => Array.isArray(plugin.screenshots) && plugin.screenshots.length > 0), 'registry exposes real plugin images')
