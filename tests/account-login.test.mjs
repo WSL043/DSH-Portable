@@ -12,7 +12,8 @@ test('smoke helpers recognise and close the account sign-in step shown on first 
   const { dismissOfficialOnboardingExpression: expression } = await import('../scripts/lib/official-onboarding.mjs')
   assert.match(expression, /登录 DeepSeek 账号，或添加 API Key/)
   assert.match(expression, /add an API Key to get started/)
-  assert.match(expression, /\["Close","关闭"\]/)
+  assert.match(expression, /\["Close","关闭"(?:,"[^"]+")*\]/)
+  assert.match(expression, /閉じる/)
 })
 
 const dialog = `(0, react.useEffect)(() => {\n\t\t\t\tsetCopyResult(null);\n\t\t\t}, [attempt?.id, attempt?.authorizeUrl]);`
