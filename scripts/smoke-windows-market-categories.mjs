@@ -361,10 +361,20 @@ try {
       await writeFile(path.join(output, 'official-discover-' + width + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png', fromSurface: true })).data, 'base64'))
     }
     await writeFile(path.join(output, 'checks.json'), JSON.stringify(checks, null, 2))
+    await send('Emulation.clearDeviceMetricsOverride')
+    await until(expression(() => window.innerWidth >= 800 && !document.querySelector('[role="dialog"][data-shortcut-modal="sidebar"]')), Boolean, 'restore desktop viewport after responsive Discover checks')
     // Exercise browsing before an import, which explicitly requires restart.
-    if (await pageValue(() => [...document.querySelectorAll('[role="dialog"]')].some(item => item.getBoundingClientRect().width > 0))) {
+    // On 0.3.x narrow viewports, the collapsed navigation sidebar carries role="dialog" inside an inert container.
+    const hasOpenModalDialog = () => [...document.querySelectorAll('[role="dialog"]')].some(item =>
+      item.getBoundingClientRect().width > 0
+      && !item.closest('[inert]')
+      && item.getAttribute('data-shortcut-modal') !== 'sidebar')
+    if (await pageValue(hasOpenModalDialog)) {
       await until(closeDialog, Boolean, 'close Settings before legacy recovery')
-      await until(expression(() => ![...document.querySelectorAll('[role="dialog"]')].some(item => item.getBoundingClientRect().width > 0)), Boolean, 'Settings closes before recovery')
+      await until(expression(() => ![...document.querySelectorAll('[role="dialog"]')].some(item =>
+        item.getBoundingClientRect().width > 0
+        && !item.closest('[inert]')
+        && item.getAttribute('data-shortcut-modal') !== 'sidebar')), Boolean, 'Settings closes before recovery')
     }
     // Legacy JSON import is compatibility only. Daily backups remain on the existing Data settings page.
     // This disposable Native flow uses the retained, authenticated export API only to create its fixture.

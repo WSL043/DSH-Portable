@@ -615,13 +615,16 @@ try {
     }
     await closeOverlay(themeLabel + ' close legacy recovery and return to the official shell')
   }
-  const modernBuiltIns = await evaluate(client, `(() => [...document.querySelectorAll('button')].some(item =>
+  const hasBuiltInPluginsTab = await evaluate(client, `(() => [...document.querySelectorAll('button')].some(item =>
     ['Built-in plugins', '内置插件'].includes((item.textContent || '').trim()) && item.getBoundingClientRect().width > 0))()`)
+  const modernWorkspaceShell = await evaluate(client, `(() => [...document.querySelectorAll('button')].some(item =>
+    ['Built-in plugins', '内置插件', 'Agent presets', '智能体预设', 'Models', '模型'].includes((item.textContent || '').trim())
+    && item.getBoundingClientRect().width > 0))()`)
   for (const theme of ['light', 'dark']) {
     await waitForValue(client, clickButton(['General', 'General settings', '通用设置']), value => value?.clicked, theme + ' general settings')
     await waitForValue(client, clickButton(theme === 'light' ? ['Light', '浅色', '亮色'] : ['Dark', '深色']), value => value?.clicked, theme + ' theme')
     state = await waitForValue(client, stateExpression, value => value?.theme === theme, theme + ' theme state')
-    if (modernBuiltIns) {
+    if (hasBuiltInPluginsTab) {
       await waitForValue(client, clickButton(['Built-in plugins', '内置插件']), value => value?.clicked, theme + ' built-in plugin settings')
       await waitForValue(client, builtInPluginCard('tool-pwsh', false), value => value?.ready, theme + ' official PowerShell card')
       await waitForValue(client, builtInPluginCard('tool-pwsh'), value => value?.ready && !value.expanded && !value.detailsPresent, theme + ' collapsed official PowerShell details')
@@ -642,12 +645,12 @@ try {
 
   const stateCountExpression = `window.__dshTrayMessages?.filter(item => item.type === 'dsh-portable/state').length || 0`
   const beforeClear = await evaluate(client, stateCountExpression)
-  if (modernBuiltIns) {
+  if (modernWorkspaceShell) {
     await waitForValue(client, clickButton(['Close', '关闭']), value => value?.clicked, 'close settings before native new-session')
     await waitForValue(client, clickButton(['Plugins', '插件']), value => value?.clicked, 'open sidebar plugins before native new-session')
   }
   await evaluate(client, `window.chrome.webview.__emit({ type: 'dsh-portable/action', action: 'new-session' })`)
-  if (modernBuiltIns) {
+  if (modernWorkspaceShell) {
     // Modern DSH reuses a blank workspace session. An unchanged native
     // projection is deliberately deduplicated, so verify the actual navigation.
     await waitForValue(client, `(() => [...document.querySelectorAll('[role="textbox"][contenteditable="true"],textarea')]

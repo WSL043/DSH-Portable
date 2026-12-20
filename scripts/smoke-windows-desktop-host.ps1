@@ -137,7 +137,10 @@ function Get-NativeExitFailureDetails {
 }
 
 function Get-ProductStatus {
-    param([int]$TimeoutSeconds = 15)
+    param(
+        [int]$TimeoutSeconds = 15,
+        [switch]$WaitForRunning
+    )
 
     $Deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
@@ -154,10 +157,15 @@ function Get-ProductStatus {
         }
         $Raw = ($Lines -join [Environment]::NewLine).Trim()
         if ($ExitCode -eq 0) {
+            $ParsedStatus = ($Raw | ConvertFrom-Json).status
+            if ($WaitForRunning -and $ParsedStatus -eq 'starting' -and [DateTime]::UtcNow -lt $Deadline) {
+                Start-Sleep -Milliseconds 250
+                continue
+            }
             return [pscustomobject]@{
                 ExitCode = 0
                 Raw = $Raw
-                Status = ($Raw | ConvertFrom-Json).status
+                Status = $ParsedStatus
             }
         }
         if ($Raw -notmatch 'Another portable launcher is already starting or stopping DSH|"code":"LAUNCH_IN_PROGRESS"' -or [DateTime]::UtcNow -ge $Deadline) {
@@ -212,7 +220,7 @@ try {
         $FirstPaintReady = (Get-LauncherLogSinceStart) -match 'dsh-first-paint-ready'
     } while (($Process.MainWindowHandle -eq [IntPtr]::Zero -or $DesktopWidth -lt 900 -or $EmbeddedRenderers.Count -eq 0 -or -not $FirstPaintReady -or (Test-Path -LiteralPath $LaunchLock) -or ((Test-Path -LiteralPath $RuntimeCapsule) -and -not (Test-Path -LiteralPath $ProcessState))) -and [DateTime]::UtcNow -lt $Deadline)
 
-    $Status = Get-ProductStatus
+    $Status = Get-ProductStatus -WaitForRunning
 
     if ($Process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'DeepSeek-Herness.exe did not create a native top-level window.' }
     if ($Status.Status -ne 'running') {

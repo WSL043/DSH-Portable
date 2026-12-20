@@ -1277,11 +1277,16 @@ test('official plugin market adapter increases default timeout safely without mu
   const baseUrl = `http://127.0.0.1:${server.address().port}`
 
   const ctx = new Context()
+  const detailCacheDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-plugin-market-detail-cache-'))
+  t.after(() => rm(detailCacheDir, { recursive: true, force: true }))
   const mockConfig = {
     indexes: { get: () => [`${baseUrl}/slow.json`, `${baseUrl}/redirect.json`] },
     fetchTimeoutMs: 15000,
     maxBytes: 128 * 1024 * 1024,
     cacheTtlMs: 600000,
+    detailCacheDir,
+    detailGitlabHosts: [],
+    detailNpmFileSources: [],
   }
   const market = new PluginMarket(ctx, mockConfig)
   t.after(() => ctx.fiber?.dispose?.())

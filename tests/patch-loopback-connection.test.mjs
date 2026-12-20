@@ -8,40 +8,46 @@ import { patchLoopbackConnection } from '../scripts/patch-loopback-connection.mj
 // Older cores ship one client.js; newer ones split it into client.browser.js (the web UI) and client.node.js. The seam is in
 // the browser build.
 const libDirectory = new URL('../app/node_modules/@deepseek-ai/dsh-client-connection/lib/', import.meta.url)
+const SEAM_PATTERNS = [
+  'stopNetworkWatch: watchBrowserNetwork(controller)',
+  'stopNetworkWatch:controller.followsBrowserNetwork?watchBrowserNetwork(controller):()=>{}',
+  'stopNetworkWatch: controller.followsBrowserNetwork ? watchBrowserNetwork(controller) : () => {}',
+]
 async function readSeamSource() {
   for (const name of ['client.js', 'client.browser.js', 'client.node.js']) {
     const source = await readFile(new URL(name, libDirectory), 'utf8').catch(() => null)
-    if (source !== null && source.includes('stopNetworkWatch: watchBrowserNetwork(controller)')) return source
+    if (source === null) continue
+    const matched = SEAM_PATTERNS.find(pattern => source.includes(pattern))
+    if (matched) return { source, seam: matched }
   }
   throw new Error('no dsh-client-connection client build carries the loopback seam')
 }
 const original = 'stopNetworkWatch: watchBrowserNetwork(controller)'
 const replacementExpression = 'handle.isLoopback ? () => {} : watchBrowserNetwork(controller)'
-const replacement = `stopNetworkWatch: ${replacementExpression}`
 
 function count(source, value) {
   return source.split(value).length - 1
 }
 
 test('loopback patch applies to the current client seam and is idempotent', async () => {
-  const source = await readSeamSource()
-  assert.equal(count(source, original), 1)
+  const { source, seam } = await readSeamSource()
+  assert.equal(count(source, seam), 1)
 
   const patched = patchLoopbackConnection(source)
-  assert.equal(count(patched, original), 0)
-  assert.equal(count(patched, replacement), 1)
+  assert.equal(count(patched, seam), 0)
+  assert.match(patched, /stopNetworkWatch: handle\.isLoopback \? \(\) => \{\} : /)
   assert.match(patched, /dsh-portable-loopback-connection-v1/)
   assert.equal(patchLoopbackConnection(patched), patched)
 })
 
 test('loopback patch rejects a changed or ambiguous seam', async () => {
-  const source = await readSeamSource()
+  const { source, seam } = await readSeamSource()
   assert.throws(
-    () => patchLoopbackConnection(source.replace(original, 'stopNetworkWatch: changed')),
+    () => patchLoopbackConnection(source.replace(seam, 'stopNetworkWatch: changed')),
     /expected 1 match, found 0/,
   )
   assert.throws(
-    () => patchLoopbackConnection(`${source}\n({ ${original} })`),
+    () => patchLoopbackConnection(`${source}\n({ ${seam} })`),
     /expected 1 match, found 2/,
   )
 })
