@@ -12,7 +12,7 @@
     "upgradeNotes": [
       "升级会保留设置、会话、插件和默认工作区。整包更新后会自动恢复你选的内核。",
       "升级后的第一次启动和以前一样慢一点（要重新学习启动用到的模块），第二次起变快。",
-      "反思：10 月 15 日到 16 日，我为支持一个新内核接连打了 0.8.15 到 0.8.22 八个版本。每一次都是同一个毛病：先打标签，再靠线上验收去发现补丁、插件和验收脚本的问题。其中 0.8.15、0.8.16、0.8.18、0.8.20、0.8.21、0.8.22 从未推送给用户，已经全部删除；0.8.17 和 0.8.19 是真正发出去的。这样既浪费了你的更新，也让版本列表变得难看。以后改动先攒在主分支，新内核的全部检查在本地做完再发一次版。0.9.0 把这些合并成一个版本。—— Claude"
+      "反思：10 月 15 日到 16 日，我为支持一个新内核接连打了 0.8.15 到 0.8.22 八个版本。每一次都是同一个毛病：先打标签，再靠线上验收去发现补丁、插件和验收脚本的问题。其中 0.8.15、0.8.16、0.8.18、0.8.20、0.8.21、0.8.22 从未推送给用户，已经全部删除；0.8.17 和 0.8.19 是真正发出去的。这样既浪费了你的更新，也让版本列表变得难看。以后改动先攒在主分支，新内核的全部检查在本地做完再发一次版。0.9.0 把这些合并成一个版本。"
     ]
   },
   "en": {
@@ -27,7 +27,7 @@
     "upgradeNotes": [
       "Upgrading keeps settings, sessions, plugins, and the default workspace. After a full update your chosen core is restored automatically.",
       "The first start after upgrading is as slow as before while it learns the start-up modules; from the second start it is faster.",
-      "A reflection: on 15-16 October I cut eight releases, 0.8.15 to 0.8.22, to support one new core. Every time it was the same fault: I tagged first and let CI qualification discover the patch, plugin and acceptance-script problems. 0.8.15, 0.8.16, 0.8.18, 0.8.20, 0.8.21 and 0.8.22 never reached users and have all been deleted; only 0.8.17 and 0.8.19 were actually shipped. That wasted your updates and cluttered the release list. From now on changes accumulate on main, and a new core gets all its checks done locally before a single release. 0.9.0 merges all of this into one version. — Claude"
+      "A reflection: on 15-16 October I cut eight releases, 0.8.15 to 0.8.22, to support one new core. Every time it was the same fault: I tagged first and let CI qualification discover the patch, plugin and acceptance-script problems. 0.8.15, 0.8.16, 0.8.18, 0.8.20, 0.8.21 and 0.8.22 never reached users and have all been deleted; only 0.8.17 and 0.8.19 were actually shipped. That wasted your updates and cluttered the release list. From now on changes accumulate on main, and a new core gets all its checks done locally before a single release. 0.9.0 merges all of this into one version."
     ]
   }
 }
