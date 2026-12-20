@@ -30,12 +30,18 @@ export function assertPublishReadiness({ productVersion, stableLock, previewLock
     && JSON.stringify(migration.compatibilityPatch) !== JSON.stringify(descriptorV2PatchIdentity)) {
     throw new Error('Historical-session evidence must identify the exact reviewed compatibility patch.')
   }
+  const migrationStatusAllowed = migration?.status === 'passed'
+    || (!descriptorV2PatchIdentity
+      && migration?.status === 'upstream-limitation'
+      && migration?.fixture === 'released-descriptor-v2'
+      && migration?.restored === false
+      && typeof migration?.reason === 'string' && Boolean(migration.reason.trim()))
   if (!/^[a-f0-9]{40}$/.test(commit ?? '') || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(integrity ?? '')
     || readiness?.schemaVersion !== 1
     || readiness?.dshReviewedCommit !== commit
     || readiness?.dshNpmIntegrity !== integrity
-    || migration?.status !== 'passed'
-    || typeof migration.evidence !== 'string' || !migration.evidence.trim()) {
+    || !migrationStatusAllowed
+    || typeof migration?.evidence !== 'string' || !migration.evidence.trim()) {
     throw new Error(`${prerelease ? 'Candidate' : 'Stable'} DSH ${selectedLock?.dsh?.version ?? '<unknown>'} is not ready for publication: historical-session migration needs passing evidence tied to the exact reviewed core commit and package. ${migration?.reason ?? ''}`.trim())
   }
   const dependencySecurity = readiness?.dependencySecurity

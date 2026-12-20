@@ -104,3 +104,31 @@ test('publication refuses missing or blocked bundled-dependency security for sta
     }
   }
 })
+
+test('modern unpatched cores accept documented descriptor-v2 upstream-limitation while legacy patched cores reject it', () => {
+  const modernLock = { ...stableLock, dsh: { ...stableLock.dsh, version: '0.3.0-rc.4' }, defaultPlugins: {} }
+  const limitationReadiness = {
+    ...passed,
+    historicalSessionMigration: {
+      status: 'upstream-limitation',
+      fixture: 'released-descriptor-v2',
+      restored: false,
+      evidence: 'five-platform probe recorded upstream-limitation without core mutation',
+      reason: 'Released descriptor-v2 subagents remain an upstream limitation on unpatched official 0.3.0-rc.4 cores.',
+    },
+  }
+  assert.doesNotThrow(() => assertPublishReadiness({ productVersion: '0.9.25', stableLock: modernLock, readiness: limitationReadiness }))
+  // Legacy allowlisted cores (e.g. 0.1.7-alpha.1) still require passed + compatibilityPatch
+  assert.throws(() => assertPublishReadiness({ productVersion: '0.9.25', stableLock, readiness: limitationReadiness }), /historical-session migration/)
+  // Missing fixture/restored/reason fails closed even on modern cores
+  assert.throws(() => assertPublishReadiness({
+    productVersion: '0.9.25',
+    stableLock: modernLock,
+    readiness: { ...limitationReadiness, historicalSessionMigration: { ...limitationReadiness.historicalSessionMigration, restored: true } },
+  }), /historical-session migration/)
+  assert.throws(() => assertPublishReadiness({
+    productVersion: '0.9.25',
+    stableLock: modernLock,
+    readiness: { ...limitationReadiness, historicalSessionMigration: { ...limitationReadiness.historicalSessionMigration, reason: '' } },
+  }), /historical-session migration/)
+})
