@@ -1,11 +1,11 @@
 # 0.x Upstream Patch & Retirement Ledger
 
-> Baseline audited: `DSH-Portable v0.9.22` (`Contract 4`) against official `@deepseek-ai/dsh@0.3.0-rc.2` (`3c8592f5`) and bundled `0.2.1-rc.5`.
+> Baseline audited: `DSH-Portable v0.9.24` (`Contract 4`) against official `@deepseek-ai/dsh@0.3.0-rc.4` and bundled `0.2.1-rc.5`.
 > In `1.x`, **all 11 scripts are retired** (zero binary or `app.asar` mutation).
 
 ## 1. Current Status of All 11 `scripts/patch-*.mjs`
 
-| Script | Status on `0.3.0-rc.2` | Status on `0.2.1-rc.5` | Upstream Candidate? | Notes |
+| Script | Status on `0.3.0-rc.4` | Status on `0.2.1-rc.5` | Upstream Candidate? | Notes |
 |---|---|---|---|---|
 | `patch-session-export-ui.mjs` | **Retired (verifier only)** | Retired (verifier only) | Already upstream | Official client owns export UI; WebView2 handles generic save dialog. |
 | `patch-windows-subprocess-hide.mjs` | **Retired (verifier only)** | Retired (verifier only) | Already upstream | Upstream adopted `windowsHide` and `@deepseek-ai/dsh-win32-process`. |
@@ -17,7 +17,7 @@
 | `patch-account-login.mjs` | Active (1 line) | Active | **Yes — PR candidate** | Calls `window.open(attempt.authorizeUrl, "_blank")` once per `waiting-browser` attempt when not inside official Electron Desktop. |
 | `patch-native-boot-handoff.mjs` | Active (0.x WebView2 only) | Active | No (0.x shell glue) | WebView2 `chrome.webview` first-paint handoff; retired in `1.x`. |
 | `patch-portable-hero-context.mjs` | Active (0.x UI slot) | Active | Optional slot API | Adds `conversation.hero.portableContext` root slot; retired in `1.x`. |
-| `patch-native-settings-command.mjs` | Active (`settings.open` + nav icons only; plugin manager overlay **auto-skipped**) | Active (full) | Partial (`settings.open` + slot dedup) | On `0.3.0-rc.2`, `hasOfficialPluginManagement()` returns `true` and `dsh-client-ui-settings-plugins` is absent, so all plugin-manager overlay patching is automatically bypassed. |
+| `patch-native-settings-command.mjs` | Active (`settings.open` seam only; plugin manager overlay & nav icon patch **auto-skipped**) | Active (full) | Partial (`settings.open` + slot dedup) | On `0.2.3-alpha.4`–`0.3.0-rc.4+`, `hasOfficialPluginManagement()` and `hasOfficialSectionIconSlot()` both return `true`; Portable registers nav icons via official `settings.section.icon` slot and leaves `SettingsRoot` and plugin manager files unmodified. |
 
 ## 2. Recommended Upstream Contributions to `@deepseek-ai/dsh`
 

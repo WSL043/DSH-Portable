@@ -1,0 +1,35 @@
+{
+  "version": "0.9.24",
+  "zh": {
+    "summary": "修复官方 0.3.0-rc 系列 Computer Use（CUA）签名原生助手补齐与同次版本 buildKey 缓存兼容问题，增强启动恢复工具对非 web 官方扩展包的暂停能力，采用官方公开 settings.section.icon 槽位并退役现代内核上的 SettingsRoot 图标补丁，同时升级内置依赖 semver 至 7.8.6。",
+    "highlights": [
+      "新增官方签名 CUA 原生助手水合校验（hydrate-official-native-bins.mjs），自动补齐 Windows/macOS 官方内核包中缺失的 dsh-cua 签名可执行文件并核验数字签名与摘要，同时兼容官方 0.3.0-rc.4 复用同次版本 buildKey 缓存助手的场景（#292、#296）。",
+      "增强 Windows 启动恢复工具（DSH-Recovery.exe）与启动配置修复流程，支持一键暂停除 web 外的官方附加扩展包（如 @deepseek-ai/dsh-cua-mcp），在不影响会话数据的前提下快速脱离损坏扩展引发的启动故障（#292）。",
+      "收敛 0.x 补丁面与官方 DSH 接口对齐：改用官方公开的 settings.section.icon 槽位注册「画面与数据 / 更新」侧边栏图标，并在 0.2.3-alpha.4 及以上现代内核上自动跳过 SettingsRoot 的 navIcon 源码改写（保留内置 0.2.1-rc.5 兼容回退）。",
+      "同步升级内置插件市场依赖 semver 至 7.8.6，并在 1.x 官方 Desktop 载体验收探针中放宽 CUA 运行时日志容忍度以匹配官方 0.3.0-rc 行为。"
+    ],
+    "upgradeNotes": [
+      "Portable 与官方 DSH 内核继续独立更新；从旧版更新到 0.9.24 会完整保留现有会话数据、便携设置与已选内核（含已在五平台验收发布的官方 0.3.0-rc.4 内核，可直接在应用内「更新 → 内核版本」切换）。",
+      "社区插件市场索引（awesome-index.json）已同步上线多维防污染过滤与指标校准（过滤广告/伪装包/异常明文外链与刷量指标），客户端打开「插件 → 发现」即可自动获取洁净索引。"
+    ],
+    "acknowledgements": [
+      "感谢 @Ethternet 详细反馈 0.3.0-rc 内核启用 Computer Use 时的组件缺失问题并协助确认恢复流程（#292）。"
+    ]
+  },
+  "en": {
+    "summary": "Fixes official 0.3.0-rc Computer Use (CUA) signed native helper hydration and same-minor buildKey cache compatibility, expands DSH-Recovery.exe to pause non-web official bundles, migrates settings rail icons to the official settings.section.icon public slot to retire SettingsRoot monkey-patching on modern cores, and bumps semver to 7.8.6.",
+    "highlights": [
+      "Adds verified official CUA native helper hydration (hydrate-official-native-bins.mjs) with signature and digest verification for Windows and macOS cores, and supports upstream buildKey-cached helpers within the same minor line such as official 0.3.0-rc.4 (#292, #296).",
+      "Extends DSH-Recovery.exe and startup profile recovery to pause additional non-web official bundles (such as @deepseek-ai/dsh-cua-mcp) without touching user session data, providing one-step recovery from broken extension startups (#292).",
+      "Converges 0.x patching with official DSH APIs by registering Portable settings rail icons through the public settings.section.icon slot and leaving SettingsRoot completely unmodified on 0.2.3-alpha.4 through 0.3.0-rc.4+ cores (keeping legacy fallback for bundled 0.2.1-rc.5).",
+      "Bumps vendored plugin-market semver to 7.8.6 and aligns the 1.x official Desktop payload probe with official 0.3.0-rc CUA runtime logging."
+    ],
+    "upgradeNotes": [
+      "Portable and the official DSH core continue to update independently. Upgrading to 0.9.24 preserves your sessions, settings, and selected core (qualified cores including official 0.3.0-rc.4 remain available under Settings → Updates).",
+      "The community plugin market index (awesome-index.json) now ships multi-layer spam, impersonation, security red-line, and metric-manipulation filtering automatically via Discover."
+    ],
+    "acknowledgements": [
+      "Thanks to @Ethternet for reporting the missing Computer Use native helper on 0.3.0-rc cores and verifying the recovery path (#292)."
+    ]
+  }
+}
