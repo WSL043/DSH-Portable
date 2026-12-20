@@ -65,8 +65,15 @@ export async function assertImportedSessionCompatibility(layout, plannedFiles) {
     const load = name => import(pathToFileURL(require.resolve(name)).href)
     const boot = await load('@deepseek-ai/dsh-app-boot')
     const include = await load(INCLUDE)
-    const yaml = require('js-yaml')
-    if (!include.entryListSchema || typeof boot.composeEntries !== 'function') throw new Error('Selected runtime has no offline Cordis parser.')
+    const parseEntries = typeof include.parseEntryYaml === 'function'
+      ? text => include.parseEntryYaml(text)
+      : include.entryListSchema
+        ? (() => {
+          const yaml = require('js-yaml')
+          return text => yaml.load(text, { schema: include.entryListSchema })
+        })()
+        : null
+    if (!parseEntries || typeof boot.composeEntries !== 'function') throw new Error('Selected runtime has no offline Cordis parser.')
     async function bytesAt(filename) {
       const rel = relative(filename)
       const checked = await safeDataTarget(layout.stateRoot, rel, { createParents: false })
@@ -75,7 +82,7 @@ export async function assertImportedSessionCompatibility(layout, plannedFiles) {
     }
     function patches(bytes, filename) {
       if (bytes === null) return []
-      const rows = yaml.load(bytes.toString('utf8'), { schema: include.entryListSchema })
+      const rows = parseEntries(bytes.toString('utf8'))
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
         throw new Error('Invalid Cordis patch list: ' + filename)
       }
