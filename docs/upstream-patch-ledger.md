@@ -1,6 +1,6 @@
 # 0.x Upstream Patch & Retirement Ledger
 
-> Baseline audited: `DSH-Portable v0.9.24` (`Contract 4`) against official `@deepseek-ai/dsh@0.3.0-rc.4` and bundled `0.2.1-rc.5`.
+> Baseline audited: `DSH-Portable v0.9.25` (`Contract 4`) with bundled official `@deepseek-ai/dsh@0.3.0-rc.4` (`22a53e17`).
 > In `1.x`, **all 11 scripts are retired** (zero binary or `app.asar` mutation).
 
 ## 1. Current Status of All 11 `scripts/patch-*.mjs`

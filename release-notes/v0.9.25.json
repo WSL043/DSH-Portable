@@ -1,0 +1,31 @@
+{
+  "version": "0.9.25",
+  "zh": {
+    "summary": "内置官方 DSH 内核基线正式升级至 0.3.0-rc.4（22a53e17），Windows/macOS 解压体积减少约 95 MB、文件数减少近 50%，开箱自带官方签名 Computer Use 助手与官方 settings.section.icon 槽位图标，同时修复 0.3.x 内核下 .dshdata 备份包离线会话预检兼容问题。",
+    "highlights": [
+      "内置官方内核基线由 0.2.1-rc.5 升级至 0.3.0-rc.4（Contract 4 保持不变、Node 24.22.3 保持不变）：新安装开箱即用官方 0.3.0-rc.4 完整功能与官方签名 Computer Use 助手，无需首次切换内核，且不再对 SettingsRoot 或插件管理做任何源码改写。",
+      "便携包体积与文件数显著精简：Windows 解压体积由约 672 MB 降至 576 MB（-95 MB），文件数由 35,862 降至 17,865（-50%）；macOS 同步减少约 94 MB / -50% 文件数，Linux 文件数减少约 43%，拷贝与迁移更轻便。",
+      "修复 0.3.x 数据包导入预检兼容问题：适配 @deepseek-ai/cordis-plugin-include 新版 parseEntryYaml 离线安全解析接口（并保留旧 0.2.x entryListSchema 兼容），确保含会话记录的加密/普通 .dshdata 迁移包在 0.3.0-rc.4 上正常导入。",
+      "加固便携运行稳定性：放宽 portable-cli.mjs status 探针在渲染进程重载瞬间的超时窗口（1200 ms → 2500 ms），并在 Windows/macOS/Linux 五平台全量 33 项验收与真实跨版升级测试下全部通过。"
+    ],
+    "upgradeNotes": [
+      "便携版与官方 DSH 内核继续保持独立更新与同契约（Contract 4）兼容：从 v0.9.24（内置 0.2.1-rc.5）就地升级到 v0.9.25 时，会自动完整保留你的个人会话、便携设置以及当前已选内核；如需切换至 0.3.0-rc.4 或回退至任意已验证历史版本，可在「设置 → 更新 → 内核版本」一键操作。",
+      "全量便携包与所有目录均可直接移动、拷贝或通过「设置 → 桌面与数据 → 迁移与备份」导出/导入；开启「将运行与浏览器缓存保存在便携目录内」后，系统 C 盘用户目录保持零写入。"
+    ],
+    "acknowledgements": []
+  },
+  "en": {
+    "summary": "Upgrades the bundled official DSH core baseline to 0.3.0-rc.4 (22a53e17), cutting Windows/macOS extracted footprint by ~95 MB and file count by ~50%, shipping signed Computer Use helpers and native settings.section.icon rail icons out of the box, and fixing offline .dshdata session preflight compatibility on 0.3.x cores.",
+    "highlights": [
+      "Upgrades the bundled official DSH core from 0.2.1-rc.5 to 0.3.0-rc.4 while keeping Shell Contract 4 and Node 24.22.3 unchanged: fresh installs include official 0.3.0-rc.4 and signed Computer Use helpers out of the box with zero SettingsRoot or plugin-manager source patching.",
+      "Substantially slims extracted footprint for faster copying and folder migration: Windows extracted size drops from ~672 MB to 576 MB (-95 MB) and file count drops from 35,862 to 17,865 (-50%), with matching ~94 MB / -50% reductions on macOS and -43% files on Linux.",
+      "Fixes .dshdata session import preflight on 0.3.x cores by supporting @deepseek-ai/cordis-plugin-include parseEntryYaml alongside legacy 0.2.x entryListSchema, keeping encrypted and standard migration archives working cleanly offline.",
+      "Hardens portable status probing during WebView2 reload bursts (1200 ms to 2500 ms) and passes all 33 five-platform CI checks plus live running-host upgrade verification."
+    ],
+    "upgradeNotes": [
+      "Portable and the official DSH core remain independently updatable under Contract 4: upgrading in place from v0.9.24 preserves all user sessions, settings, and your currently installed core. Switch to 0.3.0-rc.4 or roll back to any qualified core anytime under Settings → Updates → Engine version.",
+      "The portable folder remains fully movable and migration-ready via direct copy or Settings → Desktop & data → Migration and backup, with zero AppData writes when portable cache isolation is enabled."
+    ],
+    "acknowledgements": []
+  }
+}
