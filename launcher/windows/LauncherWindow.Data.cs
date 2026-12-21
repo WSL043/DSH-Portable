@@ -262,17 +262,23 @@ namespace DshPortable
                 if (message != null && message.TryGetValue("type", out messageType)
                     && String.Equals(Convert.ToString(messageType), "dsh-portable/import-data", StringComparison.Ordinal))
                 {
+                    object requestValue;
                     object inputValue;
                     object passwordValue;
                     object conflictValue;
+                    string requestId = message.TryGetValue("requestId", out requestValue) ? Convert.ToString(requestValue) : String.Empty;
+                    if (!String.IsNullOrEmpty(requestId) && !Regex.IsMatch(requestId, "^data-import-run-[A-Za-z0-9-]{1,96}$")) requestId = String.Empty;
                     string input = message.TryGetValue("input", out inputValue) ? Convert.ToString(inputValue) : String.Empty;
                     string password = message.TryGetValue("password", out passwordValue) ? Convert.ToString(passwordValue) : String.Empty;
                     string conflict = message.TryGetValue("conflict", out conflictValue) ? Convert.ToString(conflictValue) : String.Empty;
-                    if (!Path.IsPathRooted(input ?? String.Empty) || !File.Exists(input)) return;
-                    if (!String.IsNullOrEmpty(password) && password.Length < 8) return;
-                    if (!String.Equals(conflict, "keep", StringComparison.Ordinal)
-                        && !String.Equals(conflict, "replace", StringComparison.Ordinal)) return;
-                    BeginInvoke((MethodInvoker)delegate { BeginDataImport(input, password, conflict); });
+                    if (!Path.IsPathRooted(input ?? String.Empty) || !File.Exists(input)
+                        || (!String.IsNullOrEmpty(password) && password.Length < 8)
+                        || (!String.Equals(conflict, "keep", StringComparison.Ordinal) && !String.Equals(conflict, "replace", StringComparison.Ordinal)))
+                    {
+                        PostDataImportReply(requestId, false, L("所选数据包不存在或无效。", "The selected data package is missing or invalid."));
+                        return;
+                    }
+                    BeginInvoke((MethodInvoker)delegate { BeginDataImport(requestId, input, password, conflict); });
                     return;
                 }
                 if (message != null && message.TryGetValue("type", out messageType)
@@ -607,11 +613,40 @@ namespace DshPortable
             catch { }
         }
 
-        private async void BeginDataImport(string input, string password, string conflict)
+        private void PostDataImportReply(string requestId, bool ok, string error = null)
         {
-            if (shutdownRunning) return;
+            if (String.IsNullOrEmpty(requestId)) return;
+            Dictionary<string, object> result = new Dictionary<string, object>
+            {
+                { "type", "dsh-portable/import-data" },
+                { "schemaVersion", 1 },
+                { "requestId", requestId },
+                { "ok", ok },
+            };
+            if (!String.IsNullOrEmpty(error)) result["error"] = error;
+            try
+            {
+                if (webView != null && webView.CoreWebView2 != null)
+                    webView.CoreWebView2.PostWebMessageAsJson(json.Serialize(result));
+            }
+            catch { }
+        }
+
+        private async void BeginDataImport(string requestId, string input, string password, string conflict)
+        {
+            if (shutdownRunning)
+            {
+                PostDataImportReply(requestId, false, L("正在关闭，请稍候。", "The app is already closing."));
+                return;
+            }
+            if (trayState != null && trayState.hasRunningSession)
+            {
+                PostDataImportReply(requestId, false, L("任务仍在运行；请等待完成后再导入数据。", "A task is still running. Wait for it to finish before importing data."));
+                return;
+            }
             shutdownRunning = true;
             operationRunning = true;
+            RefreshDesktopCommands();
             ShowDesktopOperation(L("正在导入数据…", "Importing data…"));
             Tuple<int, string> stopped;
             try { stopped = await Task.Run(() => InvokePortableCli(new[] { "stop", "--no-browser", "--json" })); }
@@ -619,10 +654,14 @@ namespace DshPortable
             if (stopped.Item1 != 0)
             {
                 shutdownRunning = false;
+                operationRunning = false;
                 HideDesktopOperation();
+                RefreshDesktopCommands();
+                PostDataImportReply(requestId, false, stopped.Item2);
                 MessageBox.Show(this, stopped.Item2, L("无法开始导入", "Import could not start"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
+            PostDataImportReply(requestId, true);
             backendStarted = false;
             string passwordFile = String.Empty;
             try

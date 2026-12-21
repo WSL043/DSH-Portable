@@ -1260,6 +1260,7 @@ window.__ModuleLoader__.load({
     let dataExportRequestSequence = 0
     const pendingDataExportRequests = new Map()
     const pendingDataImportRequests = new Map()
+    const pendingDataImportRunRequests = new Map()
     const pendingHostRestartRequests = new Map()
     const pendingEnvironmentRequests = new Map()
 
@@ -1276,12 +1277,16 @@ window.__ModuleLoader__.load({
       preferences: true,
       sessionProjection: true,
       clearWebCache: false,
+      closeToTray: false,
+      taskNotifications: false,
     })
 
     const webView2HostCapabilities = Object.freeze({
       ...completeHostCapabilities,
       openEnvironment: true,
       openUpdate: true,
+      closeToTray: true,
+      taskNotifications: true,
     })
 
     function nativeHostTransport() {
@@ -1380,6 +1385,34 @@ window.__ModuleLoader__.load({
         pendingDataImportRequests.set(requestId, { resolve, reject })
         try { host.bridge.postMessage({ type: 'dsh-portable/pick-data-import', schemaVersion: 1, requestId }) } catch (error) {
           pendingDataImportRequests.delete(requestId)
+          reject(error)
+        }
+      })
+    }
+
+    function runPortableDataImport(payload) {
+      const host = nativeHostTransport()
+      if (!host || host.capabilities.importData !== true) return Promise.reject(new Error('desktop host unavailable'))
+      return new Promise((resolve, reject) => {
+        const requestId = `data-import-run-${Date.now().toString(36)}-${++dataExportRequestSequence}`
+        const timeout = setTimeout(() => {
+          pendingDataImportRunRequests.delete(requestId)
+          reject(new Error('Data import request was not confirmed by the host. Finish any active task and try again.'))
+        }, 15000)
+        pendingDataImportRunRequests.set(requestId, {
+          resolve: value => { clearTimeout(timeout); resolve(value) },
+          reject: error => { clearTimeout(timeout); reject(error) },
+        })
+        try {
+          host.bridge.postMessage({
+            type: 'dsh-portable/import-data',
+            schemaVersion: 1,
+            requestId,
+            ...payload,
+          })
+        } catch (error) {
+          pendingDataImportRunRequests.delete(requestId)
+          clearTimeout(timeout)
           reject(error)
         }
       })
@@ -1512,7 +1545,11 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dshPortableFooterUpdate' },
         h(primitives.Tooltip, { label, side: 'top' }, h('button', {
           type: 'button', className: 'dshPortableFooterUpdateButton', 'aria-label': label,
-          onClick: () => postToNativeHost({ type: 'dsh-portable/open-update', schemaVersion: 1, scope: scopes.includes('product') ? 'product' : 'engine' }, 'openUpdate'),
+          onClick: () => {
+            if (!postToNativeHost({ type: 'dsh-portable/open-update', schemaVersion: 1, scope: scopes.includes('product') ? 'product' : 'engine' }, 'openUpdate')) {
+              window.dispatchEvent(new Event('dsh-portable/open-settings'))
+            }
+          },
         }, h(primitives.IconDownloadOutline16, { size: 16 }), h('span', { className: 'dshPortableUpdateDot', 'aria-hidden': true }))))
     }
 
@@ -1909,17 +1946,29 @@ window.__ModuleLoader__.load({
         } catch (error) { setStatus('data', format(t('failed'), error.message || error)) }
         finally { setBusy('') }
       }
-      const runImport = () => {
+      const runImport = async () => {
         const host = nativeHostTransport()
         if (!host || host.capabilities.importData !== true || !importState?.input) {
           setStatus('data', format(t('failed'), 'desktop host unavailable'))
           return
         }
+        const sessionSnapshot = ctx.sessions?.list?.getSnapshot?.()
+        if ((sessionSnapshot?.ids ?? []).some(id => Boolean(sessionSnapshot?.byId?.[id]?.running))) {
+          setStatus('data', format(t('failed'), 'A task is still running. Wait for it to finish before importing data.'))
+          return
+        }
         setBusy('data-import-run')
-        host.bridge.postMessage({
-          type: 'dsh-portable/import-data', schemaVersion: 1,
-          input: importState.input, password: importPassword || undefined, conflict: 'replace',
-        })
+        setStatus('data', '')
+        try {
+          await runPortableDataImport({
+            input: importState.input,
+            password: importPassword || undefined,
+            conflict: 'replace',
+          })
+        } catch (error) {
+          setStatus('data', format(t('failed'), error?.message || error))
+          setBusy('')
+        }
       }
       const exportData = async kind => {
         const name = `data-${kind}`
@@ -2094,10 +2143,13 @@ window.__ModuleLoader__.load({
               onSelect: openEnvironment,
             }),
             h(primitives.Button, { size: 'sm', variant: 'outline', disabled: Boolean(busy), onClick: () => setEnvironmentDialog(true) }, t('newEnvironment'))))))
+      const hostCapabilities = nativeHostTransport()?.capabilities || null
+      const showTaskNotifications = hostCapabilities ? hostCapabilities.taskNotifications === true : true
+      const showCloseBehavior = hostCapabilities ? hostCapabilities.closeToTray === true : true
       const desktopSection = h('section', { style: styles.section, 'aria-label': t('desktop') },
         h('div', { style: styles.sectionHeading }, t('desktop')),
         h('div', { className: 'dshPortableCard' },
-          booleanRow('taskNotificationsEnabled', t('notifications'), notificationAvailability === 'disabled-system' ? t('notificationsSystemDisabled') : t('notificationsHint')),
+          showTaskNotifications && booleanRow('taskNotificationsEnabled', t('notifications'), notificationAvailability === 'disabled-system' ? t('notificationsSystemDisabled') : t('notificationsHint')),
           booleanRow('keepCacheInPortableFolder', t('keepCacheInPortableFolder'), t('keepCacheInPortableFolderHint'),
             nativeHostTransport()?.capabilities.restartHost === true && cacheRestartNeeded
               ? h(primitives.Button, {
@@ -2106,13 +2158,13 @@ window.__ModuleLoader__.load({
                 onClick: () => restartPortableHost().catch(error => setStatus('portable', format(t('failed'), error?.message || error))),
               }, t('restartNow'))
               : null),
-        h('div', { style: styles.item },
-          h('div', { style: styles.text }, h('div', { style: styles.label }, t('close'))),
-          h(PortableSelector, {
-            primitives, value: settings.closeBehavior, label: t('close'),
-            items: [{ id: 'tray', label: t('tray') }, { id: 'exit', label: t('exit') }],
-            onSelect: closeBehavior => update({ closeBehavior }),
-          }))))
+          showCloseBehavior && h('div', { style: styles.item },
+            h('div', { style: styles.text }, h('div', { style: styles.label }, t('close'))),
+            h(PortableSelector, {
+              primitives, value: settings.closeBehavior, label: t('close'),
+              items: [{ id: 'tray', label: t('tray') }, { id: 'exit', label: t('exit') }],
+              onSelect: closeBehavior => update({ closeBehavior }),
+            }))))
       const maintenanceMenu = h(primitives.Menu, {
         open: maintenanceMenuOpen,
         anchor: h(primitives.Button, { size: 'sm', variant: 'outline', disabled: Boolean(busy), onClick: () => setMaintenanceMenuOpen(current => !current) }, t('more')),
@@ -2582,6 +2634,8 @@ window.__ModuleLoader__.load({
           pendingDataExportRequests.clear()
           for (const pending of pendingDataImportRequests.values()) pending.resolve(null)
           pendingDataImportRequests.clear()
+          for (const pending of pendingDataImportRunRequests.values()) pending.reject(new Error('Portable page closed before the import reply was received.'))
+          pendingDataImportRunRequests.clear()
           for (const pending of pendingHostRestartRequests.values()) {
             const error = new Error('Portable page closed before the restart reply was received.')
             error.code = 'DSH_PORTABLE_RESTART_UNCONFIRMED'
@@ -2705,6 +2759,15 @@ window.__ModuleLoader__.load({
             pendingDataImportRequests.delete(requestId)
             if (message.error) pending.reject(new Error(String(message.error)))
             else pending.resolve(message.cancelled ? null : String(message.path || '') || null)
+            return
+          }
+          if (message.type === 'dsh-portable/import-data' && message.schemaVersion === 1
+            && typeof message.requestId === 'string' && typeof message.ok === 'boolean') {
+            const pending = pendingDataImportRunRequests.get(message.requestId)
+            if (!pending) return
+            pendingDataImportRunRequests.delete(message.requestId)
+            if (message.ok === true) pending.resolve(message)
+            else pending.reject(new Error(String(message.error || 'Data import could not start.')))
             return
           }
           if (message.type === 'dsh-portable/restart-host-result' && message.schemaVersion === 1) {

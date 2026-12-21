@@ -149,7 +149,7 @@ async function settle() {
   for (let index = 0; index < 5; index += 1) await new Promise(resolve => setImmediate(resolve))
 }
 
-async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeFileUpdates = true, nativeFileDownloads = false, page = 'portable-updates', slot = 'settings.section', productFetch = null, webCacheHost = null, modernIcons = false, lang = 'en' } = {}) {
+async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeFileUpdates = true, nativeFileDownloads = false, nativeTransport = null, page = 'portable-updates', slot = 'settings.section', productFetch = null, webCacheHost = null, modernIcons = false, lang = 'en', runEffect = false } = {}) {
   const source = await readFile(sourceUrl, 'utf8')
   const harness = createReactHarness()
   const registered = []
@@ -171,14 +171,15 @@ async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeF
     getElementById() { return null },
     createElement() { return {} },
   }
-  const native = nativeMessages && {
+  const native = nativeTransport || (nativeMessages && {
     capabilities: { preferences: true, openUpdate: true, openUpdateFromFile: nativeFileUpdates, prepareOfflineUpdateFiles: nativeFileDownloads },
     postMessage(message) { nativeMessages.push(message) },
     addEventListener() {},
     removeEventListener() {},
-  }
+  })
   const pageListeners = new Map()
   const window = { __ModuleLoader__: { load(value) { definition = value } }, ...(native ? { __DSH_PORTABLE_NATIVE__: native } : {}),
+    document: { querySelectorAll: () => [] },
     addEventListener(name, listener) {
       if (!pageListeners.has(name)) pageListeners.set(name, new Set())
       pageListeners.get(name).add(listener)
@@ -211,15 +212,21 @@ async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeF
     throw new Error(`unexpected client dependency: ${id}`)
   })
   const localeListeners = new Set()
+  let effectCleanup
   const ctx = {
     on(name, listener) {
+      if (name === 'locale/change') {
+        localeListeners.add(listener)
+        return () => localeListeners.delete(listener)
+      }
+      if (runEffect && name === 'theme/change') return () => {}
       assert.equal(name, 'locale/change')
-      localeListeners.add(listener)
-      return () => localeListeners.delete(listener)
+      return () => {}
     },
-    effect: (native || webCacheHost) ? () => {} : undefined,
+    effect: (native || webCacheHost) ? (fn => { if (runEffect) effectCleanup = fn() }) : undefined,
     locale: { getLocale: () => ({ active: lang }) },
     theme: { getTheme: () => ({ active: { colorScheme: 'light' } }) },
+    sessions: { list: { getSnapshot: () => ({ phase: 'ready', ids: [], byId: {} }), subscribe: () => () => {} } },
     slots: {
       inject(_name, factory) { return factory() },
       register(options, component) {
@@ -235,6 +242,7 @@ async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeF
   assert.ok(registration, 'Portable settings registration is present')
   assert.equal(registration.options.name, slot, 'registration belongs to the requested public slot')
   return { harness, mount: () => harness.mount(registration.component), pageListeners,
+    dispose: () => effectCleanup?.(),
     setLocale(value) { lang = value; for (const listener of localeListeners) listener() },
     localeListeners,
     pageEvent(name) { for (const listener of pageListeners.get(name) ?? []) listener() },
@@ -959,5 +967,102 @@ test('Portable settings and updates icons register through the official settings
   } finally {
     portableMounted.unmount()
     updatesMounted.unmount()
+  }
+})
+
+test('desktop settings hide unsupported tray and task-notification rows based on native host capabilities', async () => {
+  async function renderDesktopWithCaps(capabilities) {
+    const client = await loadSettingsComponent(
+      async () => jsonResponse({ settings: settings(), versions: { portable: '0.9.25', engine: '0.3.0-rc.4' } }),
+      {
+        page: 'portable',
+        nativeTransport: {
+          protocolVersion: 1,
+          capabilities,
+          postMessage() {},
+          addEventListener() {},
+          removeEventListener() {},
+        },
+      },
+    )
+    const mounted = client.mount()
+    try {
+      await settle()
+      return textContent(mounted.tree)
+    } finally { mounted.unmount() }
+  }
+
+  const macText = await renderDesktopWithCaps({ preferences: true, closeToTray: false, taskNotifications: false })
+  assert.doesNotMatch(macText, /When closing the window/)
+  assert.doesNotMatch(macText, /Task notifications/)
+  assert.match(macText, /Keep runtime and browser cache in the portable folder/)
+
+  const linuxText = await renderDesktopWithCaps({ preferences: true, closeToTray: true, taskNotifications: false })
+  assert.match(linuxText, /When closing the window/)
+  assert.doesNotMatch(linuxText, /Task notifications/)
+
+  const winText = await renderDesktopWithCaps({ preferences: true, closeToTray: true, taskNotifications: true })
+  assert.match(winText, /When closing the window/)
+  assert.match(winText, /Task notifications/)
+})
+
+test('data import unlocks its confirmation dialog when the host rejects the request', async () => {
+  const listeners = new Set()
+  const posted = []
+  const client = await loadSettingsComponent(
+    async url => {
+      if (url === '/dsh-portable/data-inspect') return jsonResponse({ files: ['settings.yaml'], categories: ['settings'] })
+      return jsonResponse({ settings: settings(), versions: { portable: '0.9.25', engine: '0.3.0-rc.4' } })
+    },
+    {
+      page: 'portable',
+      runEffect: true,
+      nativeTransport: {
+        protocolVersion: 1,
+        capabilities: { openDataPackage: true, importData: true, preferences: true, sessionProjection: false },
+        postMessage(message) {
+          posted.push(message)
+          if (message.type === 'dsh-portable/pick-data-import') {
+            queueMicrotask(() => {
+              for (const listener of listeners) {
+                listener({ data: { type: 'dsh-portable/pick-data-import-result', schemaVersion: 1, requestId: message.requestId, path: '/tmp/sample.dshdata' } })
+              }
+            })
+          } else if (message.type === 'dsh-portable/import-data') {
+            queueMicrotask(() => {
+              for (const listener of listeners) {
+                listener({ data: { type: 'dsh-portable/import-data', schemaVersion: 1, requestId: message.requestId, ok: false, error: 'A task is still running.' } })
+              }
+            })
+          }
+        },
+        addEventListener(name, fn) { if (name === 'message') listeners.add(fn) },
+        removeEventListener(name, fn) { if (name === 'message') listeners.delete(fn) },
+      },
+    },
+  )
+  const mounted = client.mount()
+  try {
+    await settle()
+    const importButton = findNode(mounted.tree, node => typeof node.props?.onClick === 'function' && textContent(node) === 'Import data package')
+    assert.ok(importButton)
+    importButton.props.onClick()
+    await settle()
+    const confirmModal = findNode(mounted.tree, node => node.props?.title === 'Confirm import')
+    assert.ok(confirmModal, 'import confirm modal must open')
+    const confirmButton = findNode(confirmModal.props.footer, node => typeof node.props?.onClick === 'function' && textContent(node) === 'Restart and import')
+    assert.ok(confirmButton)
+    confirmButton.props.onClick()
+    await settle()
+    assert.ok(posted.some(msg => msg.type === 'dsh-portable/import-data' && /^data-import-run-/.test(msg.requestId)))
+    const unlockedModal = findNode(mounted.tree, node => node.props?.title === 'Confirm import')
+    assert.ok(unlockedModal, 'confirm modal stays open so user can retry or cancel')
+    const unlockedConfirm = findNode(unlockedModal.props.footer, node => typeof node.props?.onClick === 'function' && textContent(node) === 'Restart and import')
+    assert.ok(unlockedConfirm, 'confirm button must unlock after rejection')
+    assert.equal(unlockedConfirm.props.disabled, false, 'dialog must not remain stuck in busy state')
+    assert.match(textContent(mounted.tree), /A task is still running\./)
+  } finally {
+    mounted.unmount()
+    client.dispose()
   }
 })

@@ -121,6 +121,7 @@ namespace DshPortable
                 + "const native={protocolVersion:1,capabilities:Object.freeze({"
                 + "pickDirectory:true,saveDataPackage:true,openDataPackage:true,importData:true,restartHost:true,"
                 + "openEnvironment:true,openUpdate:true,openUpdateFromFile:true,prepareOfflineUpdateFiles:true,preferences:true,sessionProjection:true,clearWebCache:true,"
+                + "closeToTray:true,taskNotifications:true,"
                 + "windowChrome:true,windowDrag:true,windowResize:true,windowControls:true,windowState:true,windowCommand:true,windowMenu:true"
                 + "}),"
                 + "postMessage:function(message){return bridge.postMessage(message);},"
@@ -428,29 +429,61 @@ namespace DshPortable
                 string resolved = Path.GetFullPath(testDirectory);
                 if (!Directory.Exists(resolved)) throw new DirectoryNotFoundException(resolved);
                 eventArgs.ResultFilePath = Path.Combine(resolved, suggested);
+                TrackDownloadOperation(eventArgs.DownloadOperation);
+                return;
             }
-            else using (SaveFileDialog dialog = new SaveFileDialog
+            // Show SaveFileDialog outside the WebView2 COM callback via a deferral to avoid UI reentrancy.
+            CoreWebView2Deferral deferral = eventArgs.GetDeferral();
+            try
             {
-                AddExtension = true,
-                CheckPathExists = true,
-                FileName = suggested,
-                Filter = L("所有文件 (*.*)|*.*", "All files (*.*)|*.*"),
-                InitialDirectory = Directory.Exists(downloads) ? downloads : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                OverwritePrompt = true,
-                RestoreDirectory = true,
-                Title = L("保存下载文件", "Save download"),
-            })
-            {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
+                BeginInvoke((MethodInvoker)delegate
                 {
-                    eventArgs.Cancel = true;
-                    PostDownloadStateSoon(eventArgs.DownloadOperation, "cancelled");
-                    return;
-                }
-                eventArgs.ResultFilePath = dialog.FileName;
+                    try
+                    {
+                        if (IsDisposed || Disposing || shutdownRunning)
+                        {
+                            eventArgs.Cancel = true;
+                            PostDownloadStateSoon(eventArgs.DownloadOperation, "cancelled");
+                            return;
+                        }
+                        using (SaveFileDialog dialog = new SaveFileDialog
+                        {
+                            AddExtension = true,
+                            CheckPathExists = true,
+                            FileName = suggested,
+                            Filter = L("所有文件 (*.*)|*.*", "All files (*.*)|*.*"),
+                            InitialDirectory = Directory.Exists(downloads) ? downloads : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                            OverwritePrompt = true,
+                            RestoreDirectory = true,
+                            Title = L("保存下载文件", "Save download"),
+                        })
+                        {
+                            if (dialog.ShowDialog(this) != DialogResult.OK)
+                            {
+                                eventArgs.Cancel = true;
+                                PostDownloadStateSoon(eventArgs.DownloadOperation, "cancelled");
+                                return;
+                            }
+                            eventArgs.ResultFilePath = dialog.FileName;
+                        }
+                        TrackDownloadOperation(eventArgs.DownloadOperation);
+                    }
+                    catch
+                    {
+                        eventArgs.Cancel = true;
+                        PostDownloadStateSoon(eventArgs.DownloadOperation, "cancelled");
+                    }
+                    finally
+                    {
+                        deferral.Complete();
+                    }
+                });
             }
-
-            TrackDownloadOperation(eventArgs.DownloadOperation);
+            catch
+            {
+                eventArgs.Cancel = true;
+                deferral.Complete();
+            }
         }
 
         // Legacy cores use these optional notifications in their export dialog.

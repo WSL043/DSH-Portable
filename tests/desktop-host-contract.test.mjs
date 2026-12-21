@@ -810,3 +810,74 @@ test('Windows Portable updates describe the retained core, with an arrow only in
   assert.doesNotMatch(product, /engineLatest/)
   assert.match(description, /Delivery: lightweight engine update/)
 })
+
+test('macOS WebKit shell supports HTML file picker (#299), native downloads, scoped preview iframes, updates, import ack, deferred termination, and state-root overrides', async () => {
+  const host = await read('launcher/macos/DeepSeek-Herness.swift')
+
+  // P0-01 (#299): public WKUIDelegate runOpenPanelWith without private selectors
+  assert.match(host, /func webView\(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters/)
+  assert.match(host, /panel\.treatsFilePackagesAsDirectories = false/)
+  assert.match(host, /panel\.canChooseDirectories = parameters\.allowsDirectories/)
+  assert.match(host, /panel\.canChooseFiles = !parameters\.allowsDirectories/)
+  assert.match(host, /panel\.allowsMultipleSelection = parameters\.allowsMultipleSelection/)
+  assert.match(host, /panel\.beginSheetModal\(for: hostWindow, completionHandler: finish\)/)
+  assert.doesNotMatch(host, /_allowedFileExtensions|_acceptedFileExtensions|_acceptedMIMETypes/)
+
+  // P0-02 & P0-03: WKDownloadDelegate lifecycle for Blob and HTTP attachment downloads
+  assert.match(host, /WKDownloadDelegate/)
+  assert.match(host, /navigationAction\.shouldPerformDownload/)
+  assert.match(host, /decidePolicyFor navigationResponse: WKNavigationResponse/)
+  assert.match(host, /value\(forHTTPHeaderField: "Content-Disposition"\)/)
+  assert.match(host, /!navigationResponse\.canShowMIMEType/)
+  assert.match(host, /navigationAction: WKNavigationAction, didBecome download: WKDownload/)
+  assert.match(host, /navigationResponse: WKNavigationResponse, didBecome download: WKDownload/)
+  assert.match(host, /func download\(_ download: WKDownload, decideDestinationUsing response: URLResponse/)
+  assert.match(host, /replaceItemAt\(target\.destination, withItemAt: staging\)/)
+  assert.match(host, /func download\(_ download: WKDownload, didFailWithError error: Error/)
+
+  // P1-01: Scoped subframe navigation allows preview iframes without weakening main-frame checks
+  assert.match(host, /let isMainFrame = navigationAction\.targetFrame\?\.isMainFrame \?\? true/)
+  assert.match(host, /target\.absoluteString == "about:srcdoc"/)
+
+  // P0-04 & P0-05/P1-09: openUpdate implemented; tray/notifications honestly advertised as false
+  assert.match(host, /openUpdate: true/)
+  assert.match(host, /closeToTray: false, taskNotifications: false/)
+  assert.match(host, /case "dsh-portable\/open-update":/)
+  assert.match(host, /isTrustedProductManifestUrl/)
+  assert.match(host, /isTrustedEngineManifestUrl/)
+  assert.match(host, /pendingUpdateManifestUrl/)
+
+  // P0-06: Data import replies with ok/error instead of silently dropping rejections
+  assert.match(host, /private func postDataImportReply\(/)
+  assert.match(host, /postDataImportReply\(requestID: requestID, ok: false/)
+  assert.match(host, /postDataImportReply\(requestID: requestID, ok: true\)/)
+
+  // P1-04: AppKit terminateLater contract replies via reply(toApplicationShouldTerminate:)
+  assert.match(host, /pendingApplicationTermination = true/)
+  assert.match(host, /NSApp\.reply\(toApplicationShouldTerminate: true\)/)
+  assert.match(host, /NSApp\.reply\(toApplicationShouldTerminate: false\)/)
+
+  // P1-11: Single effectiveBaseStateRoot source of truth honoring DSH_PORTABLE_STATE_ROOT
+  assert.match(host, /private var effectiveBaseStateRoot: URL/)
+  assert.match(host, /effectiveBaseStateRoot\.appendingPathComponent\("data"\)/)
+})
+
+test('Windows shell defers download SaveFileDialog and guards data import lifecycle cleanly', async () => {
+  const host = await readLauncherSource()
+
+  // P1-05: SaveFileDialog runs outside WebView2 callback via GetDeferral + BeginInvoke
+  const downloadHandler = host.slice(host.indexOf('private void OnDownloadStarting('), host.indexOf('private void TrackDownloadOperation('))
+  assert.match(downloadHandler, /CoreWebView2Deferral deferral = eventArgs\.GetDeferral\(\);/)
+  assert.match(downloadHandler, /BeginInvoke\(\(MethodInvoker\)delegate/)
+  assert.match(downloadHandler, /finally[\s\S]+deferral\.Complete\(\);/)
+
+  // P0-06, P1-06, P1-07: Data import checks running sessions, replies, and resets operationRunning on stop failure
+  const importFlow = host.slice(host.indexOf('private void PostDataImportReply('), host.indexOf('private void RestartAfterDataImport('))
+  assert.match(importFlow, /trayState != null && trayState\.hasRunningSession/)
+  assert.match(importFlow, /PostDataImportReply\(requestId, false,/)
+  assert.match(importFlow, /PostDataImportReply\(requestId, true\)/)
+  assert.match(importFlow, /if \(stopped\.Item1 != 0\)[\s\S]+shutdownRunning = false;[\s\S]+operationRunning = false;[\s\S]+HideDesktopOperation\(\);[\s\S]+RefreshDesktopCommands\(\);/)
+
+  // P0-05/P1-09: Windows advertises closeToTray and taskNotifications
+  assert.match(host, /closeToTray:true,taskNotifications:true/)
+})
