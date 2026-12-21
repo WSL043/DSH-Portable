@@ -149,7 +149,7 @@ async function settle() {
   for (let index = 0; index < 5; index += 1) await new Promise(resolve => setImmediate(resolve))
 }
 
-async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeFileUpdates = true, nativeFileDownloads = false, page = 'portable-updates', slot = 'settings.section', productFetch = null, webCacheHost = null, modernIcons = false, lang = 'en' } = {}) {
+async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeFileUpdates = true, nativeFileDownloads = false, nativeTransport = null, page = 'portable-updates', slot = 'settings.section', productFetch = null, webCacheHost = null, modernIcons = false, lang = 'en', runEffect = false } = {}) {
   const source = await readFile(sourceUrl, 'utf8')
   const harness = createReactHarness()
   const registered = []
@@ -171,14 +171,15 @@ async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeF
     getElementById() { return null },
     createElement() { return {} },
   }
-  const native = nativeMessages && {
+  const native = nativeTransport || (nativeMessages && {
     capabilities: { preferences: true, openUpdate: true, openUpdateFromFile: nativeFileUpdates, prepareOfflineUpdateFiles: nativeFileDownloads },
     postMessage(message) { nativeMessages.push(message) },
     addEventListener() {},
     removeEventListener() {},
-  }
+  })
   const pageListeners = new Map()
   const window = { __ModuleLoader__: { load(value) { definition = value } }, ...(native ? { __DSH_PORTABLE_NATIVE__: native } : {}),
+    document: { querySelectorAll: () => [] },
     addEventListener(name, listener) {
       if (!pageListeners.has(name)) pageListeners.set(name, new Set())
       pageListeners.get(name).add(listener)
@@ -211,15 +212,21 @@ async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeF
     throw new Error(`unexpected client dependency: ${id}`)
   })
   const localeListeners = new Set()
+  let effectCleanup
   const ctx = {
     on(name, listener) {
+      if (name === 'locale/change') {
+        localeListeners.add(listener)
+        return () => localeListeners.delete(listener)
+      }
+      if (runEffect && name === 'theme/change') return () => {}
       assert.equal(name, 'locale/change')
-      localeListeners.add(listener)
-      return () => localeListeners.delete(listener)
+      return () => {}
     },
-    effect: (native || webCacheHost) ? () => {} : undefined,
+    effect: (native || webCacheHost) ? (fn => { if (runEffect) effectCleanup = fn() }) : undefined,
     locale: { getLocale: () => ({ active: lang }) },
     theme: { getTheme: () => ({ active: { colorScheme: 'light' } }) },
+    sessions: { list: { getSnapshot: () => ({ phase: 'ready', ids: [], byId: {} }), subscribe: () => () => {} } },
     slots: {
       inject(_name, factory) { return factory() },
       register(options, component) {
@@ -235,6 +242,7 @@ async function loadSettingsComponent(fetchImpl, { nativeMessages = null, nativeF
   assert.ok(registration, 'Portable settings registration is present')
   assert.equal(registration.options.name, slot, 'registration belongs to the requested public slot')
   return { harness, mount: () => harness.mount(registration.component), pageListeners,
+    dispose: () => effectCleanup?.(),
     setLocale(value) { lang = value; for (const listener of localeListeners) listener() },
     localeListeners,
     pageEvent(name) { for (const listener of pageListeners.get(name) ?? []) listener() },
@@ -964,46 +972,20 @@ test('Portable settings and updates icons register through the official settings
 
 test('desktop settings hide unsupported tray and task-notification rows based on native host capabilities', async () => {
   async function renderDesktopWithCaps(capabilities) {
-    const source = await readFile(sourceUrl, 'utf8')
-    const harness = createReactHarness()
-    const registered = []
-    const primitives = Object.fromEntries([
-      'Button', 'Input', 'Menu', 'Modal', 'Tooltip',
-      'IconChevronDownOutline14', 'IconDownloadOutline16', 'IconFolderOpenOutline16',
-    ].map(name => [name, function Primitive() {}]))
-    let definition
-    const window = {
-      __ModuleLoader__: { load(value) { definition = value } },
-      __DSH_PORTABLE_NATIVE__: {
-        protocolVersion: 1,
-        capabilities,
-        postMessage() {},
-        addEventListener() {},
-        removeEventListener() {},
+    const client = await loadSettingsComponent(
+      async () => jsonResponse({ settings: settings(), versions: { portable: '0.9.25', engine: '0.3.0-rc.4' } }),
+      {
+        page: 'portable',
+        nativeTransport: {
+          protocolVersion: 1,
+          capabilities,
+          postMessage() {},
+          addEventListener() {},
+          removeEventListener() {},
+        },
       },
-      addEventListener() {},
-      removeEventListener() {},
-    }
-    vm.runInNewContext(source, {
-      console,
-      document: { documentElement: { lang: 'en' }, head: { appendChild() {} }, getElementById() { return null }, createElement() { return {} } },
-      fetch: async () => jsonResponse({ settings: settings(), versions: { portable: '0.9.25', engine: '0.3.0-rc.4' } }),
-      queueMicrotask,
-      requestAnimationFrame(cb) { cb(); return 0 },
-      setTimeout,
-      clearTimeout,
-      structuredClone,
-      window,
-    })
-    const exports = definition.factory(id => id === 'react' ? harness.React : primitives)
-    exports.apply({
-      on: () => () => {},
-      effect: () => {},
-      locale: { getLocale: () => ({ active: 'en' }) },
-      theme: { getTheme: () => ({ active: { colorScheme: 'light' } }) },
-      slots: { inject: (_n, f) => f(), register: (options, component) => { registered.push({ options, component }); return () => {} } },
-    })
-    const mounted = harness.mount(registered.find(item => item.options.id === 'portable').component)
+    )
+    const mounted = client.mount()
     try {
       await settle()
       return textContent(mounted.tree)
@@ -1025,70 +1007,41 @@ test('desktop settings hide unsupported tray and task-notification rows based on
 })
 
 test('data import unlocks its confirmation dialog when the host rejects the request', async () => {
-  const source = await readFile(sourceUrl, 'utf8')
-  const harness = createReactHarness()
-  const registered = []
-  const primitives = Object.fromEntries([
-    'Button', 'Input', 'Menu', 'Modal', 'Tooltip',
-    'IconChevronDownOutline14', 'IconDownloadOutline16', 'IconFolderOpenOutline16',
-  ].map(name => [name, function Primitive() {}]))
-  let definition
   const listeners = new Set()
   const posted = []
-  const native = {
-    protocolVersion: 1,
-    capabilities: { openDataPackage: true, importData: true, preferences: true, sessionProjection: false },
-    postMessage(message) {
-      posted.push(message)
-      if (message.type === 'dsh-portable/pick-data-import') {
-        queueMicrotask(() => {
-          for (const listener of listeners) {
-            listener({ data: { type: 'dsh-portable/pick-data-import-result', schemaVersion: 1, requestId: message.requestId, path: '/tmp/sample.dshdata' } })
-          }
-        })
-      } else if (message.type === 'dsh-portable/import-data') {
-        queueMicrotask(() => {
-          for (const listener of listeners) {
-            listener({ data: { type: 'dsh-portable/import-data', schemaVersion: 1, requestId: message.requestId, ok: false, error: 'A task is still running.' } })
-          }
-        })
-      }
-    },
-    addEventListener(name, fn) { if (name === 'message') listeners.add(fn) },
-    removeEventListener(name, fn) { if (name === 'message') listeners.delete(fn) },
-  }
-  let effectCleanup
-  const window = {
-    __ModuleLoader__: { load(value) { definition = value } },
-    __DSH_PORTABLE_NATIVE__: native,
-    addEventListener() {},
-    removeEventListener() {},
-    document: { querySelectorAll: () => [] },
-  }
-  vm.runInNewContext(source, {
-    console,
-    document: { documentElement: { lang: 'en' }, head: { appendChild() {} }, getElementById() { return null }, createElement() { return {} } },
-    fetch: async url => {
+  const client = await loadSettingsComponent(
+    async url => {
       if (url === '/dsh-portable/data-inspect') return jsonResponse({ files: ['settings.yaml'], categories: ['settings'] })
       return jsonResponse({ settings: settings(), versions: { portable: '0.9.25', engine: '0.3.0-rc.4' } })
     },
-    queueMicrotask,
-    requestAnimationFrame(cb) { cb(); return 0 },
-    setTimeout,
-    clearTimeout,
-    structuredClone,
-    window,
-  })
-  const exports = definition.factory(id => id === 'react' ? harness.React : primitives)
-  exports.apply({
-    on: () => () => {},
-    effect(fn) { effectCleanup = fn() },
-    locale: { getLocale: () => ({ active: 'en' }) },
-    theme: { getTheme: () => ({ active: { colorScheme: 'light' } }) },
-    sessions: { list: { getSnapshot: () => ({ phase: 'ready', ids: [], byId: {} }), subscribe: () => () => {} } },
-    slots: { inject: (_n, f) => f(), register: (options, component) => { registered.push({ options, component }); return () => {} } },
-  })
-  const mounted = harness.mount(registered.find(item => item.options.id === 'portable').component)
+    {
+      page: 'portable',
+      runEffect: true,
+      nativeTransport: {
+        protocolVersion: 1,
+        capabilities: { openDataPackage: true, importData: true, preferences: true, sessionProjection: false },
+        postMessage(message) {
+          posted.push(message)
+          if (message.type === 'dsh-portable/pick-data-import') {
+            queueMicrotask(() => {
+              for (const listener of listeners) {
+                listener({ data: { type: 'dsh-portable/pick-data-import-result', schemaVersion: 1, requestId: message.requestId, path: '/tmp/sample.dshdata' } })
+              }
+            })
+          } else if (message.type === 'dsh-portable/import-data') {
+            queueMicrotask(() => {
+              for (const listener of listeners) {
+                listener({ data: { type: 'dsh-portable/import-data', schemaVersion: 1, requestId: message.requestId, ok: false, error: 'A task is still running.' } })
+              }
+            })
+          }
+        },
+        addEventListener(name, fn) { if (name === 'message') listeners.add(fn) },
+        removeEventListener(name, fn) { if (name === 'message') listeners.delete(fn) },
+      },
+    },
+  )
+  const mounted = client.mount()
   try {
     await settle()
     const importButton = findNode(mounted.tree, node => typeof node.props?.onClick === 'function' && textContent(node) === 'Import data package')
@@ -1110,6 +1063,6 @@ test('data import unlocks its confirmation dialog when the host rejects the requ
     assert.match(textContent(mounted.tree), /A task is still running\./)
   } finally {
     mounted.unmount()
-    effectCleanup?.()
+    client.dispose()
   }
 })

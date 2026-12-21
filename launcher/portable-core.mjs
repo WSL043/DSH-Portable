@@ -1190,19 +1190,22 @@ async function migrateSessionDirectory(dshHome, before, after) {
   const targetDir = path.join(root, projectKey(after))
   await mkdir(targetDir, { recursive: true })
 
-  if (existsSync(sourceDir) && comparable(sourceDir) !== comparable(targetDir)) {
-    for (const entry of await readdir(sourceDir, { withFileTypes: true })) {
+  const resolvedRoot = path.resolve(root)
+  const resolvedSourceDir = path.resolve(sourceDir)
+  if (existsSync(resolvedSourceDir)
+    && resolvedSourceDir.startsWith(`${resolvedRoot}${path.sep}`)
+    && comparable(resolvedSourceDir) !== comparable(targetDir)) {
+    for (const entry of await readdir(resolvedSourceDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
-      const sourceSession = path.join(sourceDir, entry.name)
+      const sourceSession = path.join(resolvedSourceDir, entry.name)
       const targetSession = path.join(targetDir, entry.name)
       if (existsSync(targetSession)) throw new Error(`portable session migration collision: ${entry.name}`)
       await rename(sourceSession, targetSession)
     }
-    const remaining = await readdir(sourceDir)
-    if (remaining.length === 0) {
-      try { await rmdir(sourceDir) } catch (error) {
-        if (error?.code !== 'ENOENT' && error?.code !== 'ENOTEMPTY') throw error
-      }
+    try {
+      await rmdir(resolvedSourceDir)
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTEMPTY') throw error
     }
   }
 
