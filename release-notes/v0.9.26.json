@@ -1,0 +1,35 @@
+{
+  "version": "0.9.26",
+  "zh": {
+    "summary": "修复 macOS 原生壳文件选择器缺失（#299）、下载与预览子帧受阻、Linux 退出行为与 HTML5 文件拖拽失效、Windows 下载回调重入与运行中数据导入卡死等跨平台主流功能缺陷，并同步补齐 @modelcontextprotocol/server 2.3.0 安全更新。",
+    "highlights": [
+      "修复 macOS 聊天「添加文件」→「文件」及聊天记录 ZIP 导入不弹选择器的问题（#299）：在 WKUIDelegate 实现公开 API 版 runOpenPanelWith 面板选择；同时补齐 WKDownloadDelegate 原生下载保存与覆盖支持，并允许预览子帧加载 about:blank / about:srcdoc / blob:。",
+      "修复 Linux 原生壳多项主流体验缺陷：窗口关闭动作正确遵循「退出应用」而非强制收进托盘；关闭宿主拖拽拦截恢复页面 HTML5 文件拖拽上传；补齐受信下载处理与本地 blob/srcdoc 预览子帧放行。",
+      "修复跨平台原生桥接与数据迁移边界问题：macOS / Linux 补齐页脚更新入口与严格 manifest 校验；Windows 下载弹窗改用 CoreWebView2Deferral 异步派发避免 COM 回调重入；数据导入增加运行中任务保护与失败回执，不再因拒绝或异常锁定弹窗；目录迁移忽略 .DS_Store / Thumbs.db 导致的空目录清理报错。",
+      "桌面设置按原生宿主真实能力精确展示（如 macOS 隐藏无效的托盘/通知开关，Linux 隐藏未实现的通知开关），并在 app/package.json 将 @modelcontextprotocol/server 覆盖升级至 2.3.0 修复 3 项安全告警。"
+    ],
+    "upgradeNotes": [
+      "Shell Contract 4、内置官方 DSH 内核（0.3.0-rc.4）与 Node 24.22.3 均保持不变：从 v0.9.25 或更早 Contract 4 版本就地升级时，个人会话、便携设置与已选内核将自动保留。",
+      "全量便携包与数据目录依然支持直接移动、拷贝或通过「设置 → 桌面与数据 → 迁移与备份」迁移，开启便携缓存隔离后系统 C 盘用户目录保持零写入。"
+    ],
+    "acknowledgements": [
+      "感谢 @iridiumgit 在 Issue #299 中提供精准的 macOS WKUIDelegate 根因定位与参考补丁。"
+    ]
+  },
+  "en": {
+    "summary": "Fixes cross-platform mainstream shell defects across macOS, Linux, and Windows — including the missing macOS file picker (#299), blocked downloads and preview iframes, Linux exit-on-close and HTML5 drag-and-drop, Windows download callback reentrancy, and locked data-import dialogs — plus updates @modelcontextprotocol/server to 2.3.0.",
+    "highlights": [
+      "Fixes macOS chat file selection and ZIP import silently doing nothing (#299) by implementing WKUIDelegate runOpenPanelWith using public APIs; adds WKDownloadDelegate with NSSavePanel atomic overwrite support and allows child preview frames to load about:blank, about:srcdoc, and blob: URLs.",
+      "Fixes Linux shell close behavior so 'Exit application' actually quits instead of hiding to tray, disables the native drag-drop interceptor so HTML5 file drag-and-drop reaches the web app, and adds trusted download handling plus loopback blob:/about:srcdoc preview frame support.",
+      "Hardens cross-platform host bridges and portable migration: adds manifest-validated update handoff on macOS/Linux, defers Windows SaveFileDialog via CoreWebView2Deferral to prevent COM callback reentrancy, adds running-session guards and structured rejection replies so the data-import modal never locks, and ignores ENOTEMPTY from .DS_Store/Thumbs.db during folder migration.",
+      "Gates platform-specific desktop settings rows on actual host capabilities (closeToTray / taskNotifications) and overrides @modelcontextprotocol/server to 2.3.0 in app/package.json to clear 3 security advisories."
+    ],
+    "upgradeNotes": [
+      "Shell Contract 4, bundled official DSH core (0.3.0-rc.4), and Node 24.22.3 remain unchanged: upgrading in place from v0.9.25 preserves all sessions, portable settings, and your selected core.",
+      "The portable folder remains directly movable and migration-ready with zero AppData writes when portable cache isolation is enabled."
+    ],
+    "acknowledgements": [
+      "Thanks to @iridiumgit for the accurate macOS WKUIDelegate root-cause analysis and reference patch in Issue #299."
+    ]
+  }
+}
