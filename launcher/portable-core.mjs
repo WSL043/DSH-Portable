@@ -1198,7 +1198,12 @@ async function migrateSessionDirectory(dshHome, before, after) {
       if (existsSync(targetSession)) throw new Error(`portable session migration collision: ${entry.name}`)
       await rename(sourceSession, targetSession)
     }
-    await rmdir(sourceDir)
+    const remaining = await readdir(sourceDir)
+    if (remaining.length === 0) {
+      try { await rmdir(sourceDir) } catch (error) {
+        if (error?.code !== 'ENOENT' && error?.code !== 'ENOTEMPTY') throw error
+      }
+    }
   }
 
   let changed = 0

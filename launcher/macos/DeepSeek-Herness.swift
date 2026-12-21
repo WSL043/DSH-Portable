@@ -46,7 +46,12 @@ private struct WindowFrameState: Codable {
     let height: Double
 }
 
-private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+private struct ActiveDownloadTarget {
+    let destination: URL
+    let staging: URL?
+}
+
+private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var statusLabel: NSTextField!
@@ -54,6 +59,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var applicationURL: URL?
     private var allowingClose = false
     private var shuttingDown = false
+    private var pendingApplicationTermination = false
     private var backendStarted = false
     private var hasRunningSession = false
     private var restartAfterShutdown = false
@@ -64,6 +70,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var webContentRecoveryAttempts = 0
     private var webContentRecoveryPending = false
     private var webContentRecoveryFailureShown = false
+    private var activeDownloads: [ObjectIdentifier: ActiveDownloadTarget] = [:]
 
     private var installedMode: Bool {
         Bundle.main.bundleIdentifier == "io.github.wsl043.dsh-portable.installed"
@@ -82,12 +89,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         runtimeRoot.appendingPathComponent("launcher/portable-cli.mjs")
     }
 
-    private var productDataRoot: URL {
+    private var effectiveBaseStateRoot: URL {
+        if let configured = ProcessInfo.processInfo.environment["DSH_PORTABLE_STATE_ROOT"], !configured.isEmpty {
+            return URL(fileURLWithPath: configured)
+        }
         if installedMode {
             return FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/DeepSeek-Herness/data")
+                .appendingPathComponent("Library/Application Support/DeepSeek-Herness")
         }
-        return runtimeRoot.appendingPathComponent("data")
+        return runtimeRoot
+    }
+
+    private var productDataRoot: URL {
+        effectiveBaseStateRoot.appendingPathComponent("data")
     }
 
     private var windowStateURL: URL {
@@ -162,8 +176,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
           protocolVersion: 1,
           capabilities: Object.freeze({
             pickDirectory: true, saveDataPackage: true, openDataPackage: true,
-            importData: true, restartHost: true, preferences: true, sessionProjection: true,
-            clearWebCache: false
+            importData: true, restartHost: true, openUpdate: true, preferences: true, sessionProjection: true,
+            clearWebCache: false, closeToTray: false, taskNotifications: false
           }),
           postMessage(message) { window.webkit.messageHandlers.dshPortable.postMessage(message); },
           addEventListener(name, listener) { if (name === 'message') listeners.add(listener); },
@@ -337,6 +351,44 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
     }
 
+    private var pendingUpdateManifestUrl: String {
+        get {
+            return readLauncherSettings()["pendingUpdateManifestUrl"] as? String ?? ""
+        }
+        set {
+            mutateLauncherSettings { settings in
+                if newValue.isEmpty {
+                    settings.removeValue(forKey: "pendingUpdateManifestUrl")
+                } else {
+                    settings["pendingUpdateManifestUrl"] = newValue
+                }
+            }
+        }
+    }
+
+    private func isTrustedProductManifestUrl(_ value: String) -> Bool {
+        guard let url = URL(string: value),
+              url.scheme == "https",
+              url.host?.lowercased() == "github.com",
+              url.query == nil,
+              url.fragment == nil else { return false }
+        return url.path.range(
+            of: "^/WSL043/DSH-Portable/releases/download/update-channel-(stable|candidate)/portable-update-macos-(arm64|x64)-\\d+\\.\\d+\\.\\d+(?:-(?:alpha|beta|rc)\\.\\d+)?\\.json$",
+            options: .regularExpression
+        ) != nil
+    }
+
+    private func isTrustedEngineManifestUrl(_ value: String) -> Bool {
+        guard let url = URL(string: value),
+              url.scheme == "https",
+              url.host?.lowercased() == "github.com",
+              url.query == nil,
+              url.fragment == nil else { return false }
+        return url.path.hasPrefix("/WSL043/DSH-Portable-Updates/releases/download/update-channel-core-")
+            && url.path.contains("/dsh-core-update-")
+            && url.path.hasSuffix(".json")
+    }
+
     // The same restart the plugin market asks for, started from the menu. A running task is never interrupted.
     @objc private func restartFromMenu(_ sender: NSMenuItem) {
         guard !shuttingDown else { return }
@@ -366,27 +418,35 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     @objc private func checkForUpdatesFromMenu(_ sender: NSMenuItem) {
-        guard !manualUpdateRunning else { return }
         let scope = sender.representedObject as? String == "engine" ? "engine" : "product"
+        startManualUpdateCheck(scope: scope, manifestUrl: "", sender: sender)
+    }
+
+    private func startManualUpdateCheck(scope: String, manifestUrl: String, sender: NSMenuItem?) {
+        guard !manualUpdateRunning else { return }
         manualUpdateRunning = true
-        productUpdateMenuItem.isEnabled = false
-        engineUpdateMenuItem.isEnabled = false
-        let originalTitle = sender.title
-        sender.title = L("正在检查…", "Checking…")
+        productUpdateMenuItem?.isEnabled = false
+        engineUpdateMenuItem?.isEnabled = false
+        let originalTitle = sender?.title
+        sender?.title = L("正在检查…", "Checking…")
+        var args = ["check-update", "--scope", scope, "--json", "--force"]
+        if !manifestUrl.isEmpty {
+            args += ["--update-manifest", manifestUrl]
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak sender] in
             guard let self = self else { return }
-            let result = try? self.runCLI(["check-update", "--scope", scope, "--json", "--force"])
+            let result = try? self.runCLI(args)
             DispatchQueue.main.async {
-                self.presentManualUpdateResult(result, scope: scope)
+                self.presentManualUpdateResult(result, scope: scope, manifestUrl: manifestUrl)
                 self.manualUpdateRunning = false
-                self.productUpdateMenuItem.isEnabled = true
-                self.engineUpdateMenuItem.isEnabled = true
-                sender?.title = originalTitle
+                self.productUpdateMenuItem?.isEnabled = true
+                self.engineUpdateMenuItem?.isEnabled = true
+                if let originalTitle = originalTitle { sender?.title = originalTitle }
             }
         }
     }
 
-    private func presentManualUpdateResult(_ update: [String: Any]?, scope: String) {
+    private func presentManualUpdateResult(_ update: [String: Any]?, scope: String, manifestUrl: String = "") {
         let alert = NSAlert()
         let engineScope = scope == "engine"
         let target = engineScope ? "DeepSeek Harness" : "DSH-Portable"
@@ -444,6 +504,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let choice = alert.runModal()
             if choice == .alertFirstButtonReturn {
                 pendingUpdateScope = scope
+                pendingUpdateManifestUrl = manifestUrl
                 installUpdateAtNextLaunch = true
             } else if choice == .alertThirdButtonReturn {
                 DispatchQueue.global().async { [weak self] in _ = try? self?.runCLI(["ignore-update", "--scope", scope, "--json"]) }
@@ -481,6 +542,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if allowingClose { return .terminateNow }
+        pendingApplicationTermination = true
         saveWindowFrame()
         beginShutdown()
         return .terminateLater
@@ -593,9 +655,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private func applyPendingUpdateBeforeStartup() {
         guard installUpdateAtNextLaunch else { return }
         do {
-            _ = try runCLI(["update", "--scope", pendingUpdateScope, "--no-browser", "--json", "--progress-json"], progressHandler: { [weak self] progress in
+            let manifest = pendingUpdateManifestUrl
+            let manifestArgs = (!manifest.isEmpty
+                && (pendingUpdateScope == "engine" ? isTrustedEngineManifestUrl(manifest) : isTrustedProductManifestUrl(manifest)))
+                ? ["--update-manifest", manifest] : []
+            _ = try runCLI(["update", "--scope", pendingUpdateScope, "--no-browser", "--json", "--progress-json"] + manifestArgs, progressHandler: { [weak self] progress in
                 self?.presentUpdateProgress(progress)
             })
+            pendingUpdateManifestUrl = ""
             installUpdateAtNextLaunch = false
         } catch {
             DispatchQueue.main.async { [weak self] in self?.showFailureAlert(error) }
@@ -716,7 +783,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 DispatchQueue.main.async {
                     if self.restartAfterShutdown { self.scheduleNativeRelaunch() }
                     self.allowingClose = true
-                    NSApp.terminate(nil)
+                    if self.pendingApplicationTermination {
+                        self.pendingApplicationTermination = false
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    } else {
+                        NSApp.terminate(nil)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -727,6 +799,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     self.statusLabel.isHidden = true
                     self.spinner.stopAnimation(nil)
                     self.spinner.isHidden = true
+                    if self.pendingApplicationTermination {
+                        self.pendingApplicationTermination = false
+                        NSApp.reply(toApplicationShouldTerminate: false)
+                    }
                     self.showFailureAlert(error)
                 }
             }
@@ -958,14 +1034,42 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         if restartAfterShutdown { beginShutdown() }
     }
 
+    private func postDataImportReply(requestID: String?, ok: Bool, error: String? = nil) {
+        guard let requestID = requestID, !requestID.isEmpty else { return }
+        var result: [String: Any] = [
+            "type": "dsh-portable/import-data",
+            "schemaVersion": 1,
+            "requestId": requestID,
+            "ok": ok,
+        ]
+        if let error = error, !error.isEmpty { result["error"] = error }
+        postBridgeMessage(result)
+    }
+
     private func importData(_ message: [String: Any]) {
-        guard !shuttingDown, !hasRunningSession,
-              let input = message["input"] as? String,
+        let requestID = validRequestID(message["requestId"], prefix: "data-import-run-")
+        if shuttingDown {
+            postDataImportReply(requestID: requestID, ok: false, error: L("正在关闭，请稍候。", "The app is already closing."))
+            return
+        }
+        if hasRunningSession {
+            postDataImportReply(requestID: requestID, ok: false, error: L("任务仍在运行；请等待完成后再导入数据。", "A task is still running. Wait for it to finish before importing data."))
+            return
+        }
+        guard let input = message["input"] as? String,
               FileManager.default.fileExists(atPath: input),
-              ["keep", "replace"].contains(message["conflict"] as? String ?? "") else { return }
+              let conflict = message["conflict"] as? String,
+              ["keep", "replace"].contains(conflict) else {
+            postDataImportReply(requestID: requestID, ok: false, error: L("所选数据包不存在或无效。", "The selected data package is missing or invalid."))
+            return
+        }
         let password = message["password"] as? String ?? ""
-        guard password.isEmpty || password.count >= 8 else { return }
+        guard password.isEmpty || password.count >= 8 else {
+            postDataImportReply(requestID: requestID, ok: false, error: L("所选数据包不存在或无效。", "The selected data package is missing or invalid."))
+            return
+        }
         shuttingDown = true
+        postDataImportReply(requestID: requestID, ok: true)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             var passwordURL: URL?
@@ -974,7 +1078,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 _ = try self.runCLI(["stop", "--no-browser", "--json"])
                 backendWasStopped = true
                 self.backendStarted = false
-                var arguments = ["restore-data", "--input", input, "--conflict", message["conflict"] as! String, "--json"]
+                var arguments = ["restore-data", "--input", input, "--conflict", conflict, "--json"]
                 if !password.isEmpty {
                     let runtime = self.productDataRoot.appendingPathComponent("runtime")
                     try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
@@ -989,7 +1093,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 DispatchQueue.main.async {
                     self.scheduleNativeRelaunch()
                     self.allowingClose = true
-                    NSApp.terminate(nil)
+                    if self.pendingApplicationTermination {
+                        self.pendingApplicationTermination = false
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    } else {
+                        NSApp.terminate(nil)
+                    }
                 }
             } catch {
                 if let passwordURL = passwordURL { try? FileManager.default.removeItem(at: passwordURL) }
@@ -998,7 +1107,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                     if backendWasStopped {
                         self.scheduleNativeRelaunch()
                         self.allowingClose = true
-                        NSApp.terminate(nil)
+                        if self.pendingApplicationTermination {
+                            self.pendingApplicationTermination = false
+                            NSApp.reply(toApplicationShouldTerminate: true)
+                        } else {
+                            NSApp.terminate(nil)
+                        }
                     } else {
                         self.shuttingDown = false
                     }
@@ -1030,6 +1144,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
         case "dsh-portable/pick-data-import":
             if let requestID = validRequestID(body["requestId"], prefix: "data-import-") { showDataImportPicker(requestID: requestID) }
+        case "dsh-portable/open-update":
+            if let scope = body["scope"] as? String,
+               (scope == "product" || scope == "engine"),
+               body["offline"] as? Bool != true,
+               body["downloadFiles"] as? Bool != true {
+                let manifest = body["manifestUrl"] as? String ?? ""
+                if manifest.isEmpty
+                    || (scope == "engine" ? isTrustedEngineManifestUrl(manifest) : isTrustedProductManifestUrl(manifest)) {
+                    startManualUpdateCheck(scope: scope, manifestUrl: manifest, sender: nil)
+                }
+            }
         case "dsh-portable/import-data": importData(body)
         case "dsh-portable/restart-host":
             if let requestID = validRequestID(body["requestId"], prefix: "host-restart-") { requestNativeRestart(requestID: requestID) }
@@ -1043,15 +1168,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         process.arguments = [cliURL.path] + arguments
         process.currentDirectoryURL = runtimeRoot
         var environment = ProcessInfo.processInfo.environment
-        let baseStateRoot: String
-        if let configured = environment["DSH_PORTABLE_STATE_ROOT"], !configured.isEmpty {
-            baseStateRoot = configured
-        } else if installedMode {
-            baseStateRoot = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/DeepSeek-Herness").path
+        let baseStateRoot = effectiveBaseStateRoot.path
+        if installedMode && (environment["DSH_PORTABLE_STATE_ROOT"] ?? "").isEmpty {
             environment["DSH_PORTABLE_STATE_ROOT"] = baseStateRoot
-        } else {
-            baseStateRoot = runtimeRoot.path
         }
         if (environment["DSH_PORTABLE_BASE_STATE_ROOT"] ?? "").isEmpty {
             environment["DSH_PORTABLE_BASE_STATE_ROOT"] = baseStateRoot
@@ -1140,16 +1259,164 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         alert.runModal()
     }
 
+    private func isTrustedApplicationURL(_ url: URL) -> Bool {
+        guard let applicationURL = applicationURL else { return false }
+        return url.scheme == applicationURL.scheme
+            && url.host == applicationURL.host
+            && url.port == applicationURL.port
+    }
+
+    private func isTrustedDownloadURL(_ url: URL) -> Bool {
+        if isTrustedApplicationURL(url) { return true }
+        return url.scheme == "blob" || url.scheme == "data"
+    }
+
+    private static func sanitizedDownloadFilename(_ suggested: String, fallback: String) -> String {
+        let last = suggested
+            .replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/")
+            .last
+            .map(String.init) ?? ""
+        let filtered = String(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = filtered.drop(while: { $0 == "." }).trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripped.isEmpty ? fallback : stripped
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard !shuttingDown, !allowingClose else {
+            completionHandler(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = parameters.allowsDirectories
+            ? L("选择文件夹", "Select folder")
+            : L("选择文件", "Select files")
+        panel.canCreateDirectories = false
+        panel.resolvesAliases = true
+        panel.treatsFilePackagesAsDirectories = false
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = !parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, !panel.urls.isEmpty else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(panel.urls)
+        }
+        if let hostWindow = webView.window ?? window {
+            panel.beginSheetModal(for: hostWindow, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let target = navigationAction.request.url else { decisionHandler(.cancel); return }
-        if let applicationURL = applicationURL,
-           target.host == applicationURL.host, target.port == applicationURL.port {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(isTrustedDownloadURL(target) ? .download : .cancel)
+            return
+        }
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if !isMainFrame {
+            if isTrustedApplicationURL(target)
+                || target.absoluteString == "about:blank"
+                || target.absoluteString == "about:srcdoc"
+                || target.scheme == "blob" {
+                decisionHandler(.allow)
+                return
+            }
+            if navigationAction.navigationType == .linkActivated && (target.scheme == "http" || target.scheme == "https") {
+                NSWorkspace.shared.open(target)
+            }
+            decisionHandler(.cancel)
+            return
+        }
+        if isTrustedApplicationURL(target) {
             decisionHandler(.allow)
             return
         }
         if target.scheme == "http" || target.scheme == "https" { NSWorkspace.shared.open(target) }
         decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard let target = navigationResponse.response.url else { decisionHandler(.allow); return }
+        let httpResponse = navigationResponse.response as? HTTPURLResponse
+        let disposition = httpResponse?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        let isAttachment = disposition.contains("attachment")
+        if navigationResponse.isForMainFrame && (isAttachment || !navigationResponse.canShowMIMEType) {
+            decisionHandler(isTrustedDownloadURL(target) ? .download : .cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        guard !shuttingDown, !allowingClose else {
+            completionHandler(nil)
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = L("保存下载文件", "Save download")
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = Self.sanitizedDownloadFilename(suggestedFilename, fallback: L("下载文件", "download"))
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        let key = ObjectIdentifier(download)
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self = self, response == .OK, let selected = panel.url else {
+                completionHandler(nil)
+                return
+            }
+            let destination = selected.standardizedFileURL
+            // WKDownload requires a destination URL that does not already exist on disk.
+            if FileManager.default.fileExists(atPath: destination.path) {
+                let staging = destination.deletingLastPathComponent()
+                    .appendingPathComponent(".\(destination.lastPathComponent).dsh-download-\(UUID().uuidString).tmp")
+                self.activeDownloads[key] = ActiveDownloadTarget(destination: destination, staging: staging)
+                completionHandler(staging)
+            } else {
+                self.activeDownloads[key] = ActiveDownloadTarget(destination: destination, staging: nil)
+                completionHandler(destination)
+            }
+        }
+        if let hostWindow = webView.window ?? window {
+            panel.beginSheetModal(for: hostWindow, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
+        }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let target = activeDownloads.removeValue(forKey: ObjectIdentifier(download)),
+              let staging = target.staging else { return }
+        do {
+            _ = try FileManager.default.replaceItemAt(target.destination, withItemAt: staging)
+        } catch {
+            writeLauncherLog("download", "replace-failed error=\(error.localizedDescription)")
+            try? FileManager.default.removeItem(at: staging)
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let target = activeDownloads.removeValue(forKey: ObjectIdentifier(download)),
+           let staging = target.staging {
+            try? FileManager.default.removeItem(at: staging)
+        }
+        writeLauncherLog("download", "failed error=\(error.localizedDescription)")
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

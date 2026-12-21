@@ -20,7 +20,7 @@ use std::{
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    webview::NewWindowResponse,
+    webview::{DownloadEvent, NewWindowResponse},
     Manager, Url, WebviewUrl, WebviewWindowBuilder,
 };
 
@@ -71,8 +71,8 @@ const NATIVE_BRIDGE_SCRIPT: &str = r#"
     protocolVersion: 1,
     capabilities: Object.freeze({
       pickDirectory: true, saveDataPackage: true, openDataPackage: true,
-      importData: true, restartHost: true, preferences: true, sessionProjection: true,
-      clearWebCache: false
+      importData: true, restartHost: true, openUpdate: true, preferences: true, sessionProjection: true,
+      clearWebCache: false, closeToTray: true, taskNotifications: false
     }),
     postMessage(message) {
       const invoke = window.__TAURI__?.core?.invoke;
@@ -150,11 +150,17 @@ struct ShellSettings {
     engine_update_check_enabled: bool,
     install_update_at_next_start: bool,
     pending_update_scope: String,
+    pending_update_manifest_url: String,
+    close_behavior: String,
     extra: BTreeMap<String, Value>,
 }
 
 fn default_update_scope() -> String {
     "product".to_owned()
+}
+
+fn default_close_behavior() -> String {
+    "tray".to_owned()
 }
 
 impl Default for ShellSettings {
@@ -164,6 +170,8 @@ impl Default for ShellSettings {
             engine_update_check_enabled: false,
             install_update_at_next_start: false,
             pending_update_scope: default_update_scope(),
+            pending_update_manifest_url: String::new(),
+            close_behavior: default_close_behavior(),
             extra: BTreeMap::new(),
         }
     }
@@ -501,6 +509,16 @@ fn read_shell_settings(layout: &ProductLayout) -> ShellSettings {
         } else {
             "product".to_owned()
         };
+    let pending_update_manifest_url = object
+        .get("pendingUpdateManifestUrl")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let close_behavior = if object.get("closeBehavior").and_then(Value::as_str) == Some("exit") {
+        "exit".to_owned()
+    } else {
+        "tray".to_owned()
+    };
     let mut extra = BTreeMap::new();
     for (key, value) in object {
         if !matches!(
@@ -509,6 +527,8 @@ fn read_shell_settings(layout: &ProductLayout) -> ShellSettings {
                 | "engineUpdateCheckEnabled"
                 | "installUpdateAtNextStart"
                 | "pendingUpdateScope"
+                | "pendingUpdateManifestUrl"
+                | "closeBehavior"
         ) {
             extra.insert(key, value);
         }
@@ -518,6 +538,8 @@ fn read_shell_settings(layout: &ProductLayout) -> ShellSettings {
         engine_update_check_enabled,
         install_update_at_next_start,
         pending_update_scope,
+        pending_update_manifest_url,
+        close_behavior,
         extra,
     }
 }
@@ -590,6 +612,21 @@ fn write_shell_settings(layout: &ProductLayout, settings: &ShellSettings) -> io:
             "product".to_owned()
         }),
     );
+    if settings.pending_update_manifest_url.is_empty() {
+        map.remove("pendingUpdateManifestUrl");
+    } else {
+        map.insert(
+            "pendingUpdateManifestUrl".to_owned(),
+            Value::String(settings.pending_update_manifest_url.clone()),
+        );
+    }
+    map.entry("closeBehavior".to_owned()).or_insert_with(|| {
+        Value::String(if settings.close_behavior == "exit" {
+            "exit".to_owned()
+        } else {
+            "tray".to_owned()
+        })
+    });
     let mut bytes = serde_json::to_vec_pretty(&Value::Object(map))
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     bytes.push(b'\n');
@@ -676,17 +713,75 @@ fn dialog(title: &str, description: &str, level: MessageLevel) {
         .show();
 }
 
-fn check_updates(_app: tauri::AppHandle, interactive: bool, scope: &'static str) {
+fn is_trusted_product_manifest_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "https"
+        || !parsed
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return false;
+    }
+    let path = parsed.path();
+    let Some(rest) = path
+        .strip_prefix("/WSL043/DSH-Portable/releases/download/update-channel-stable/")
+        .or_else(|| path.strip_prefix("/WSL043/DSH-Portable/releases/download/update-channel-candidate/"))
+    else {
+        return false;
+    };
+    let Some(version_part) = rest
+        .strip_prefix("portable-update-linux-x64-")
+        .or_else(|| rest.strip_prefix("portable-update-linux-arm64-"))
+        .and_then(|value| value.strip_suffix(".json"))
+    else {
+        return false;
+    };
+    Version::parse(version_part).is_ok()
+}
+
+fn is_trusted_engine_manifest_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
+        && parsed
+            .path()
+            .starts_with("/WSL043/DSH-Portable-Updates/releases/download/update-channel-core-")
+        && parsed.path().contains("/dsh-core-update-")
+        && parsed.path().ends_with(".json")
+}
+
+fn check_updates(
+    _app: tauri::AppHandle,
+    interactive: bool,
+    scope: &'static str,
+    manifest_url: Option<String>,
+) {
     if UPDATE_PROMPT_OPEN.swap(true, Ordering::SeqCst) {
         return;
     }
     thread::spawn(move || {
         let layout = LAYOUT.get().expect("layout is initialized").clone();
-        let args = if interactive {
+        let mut args: Vec<&str> = if interactive {
             vec!["check-update", "--scope", scope, "--json", "--force"]
         } else {
             vec!["check-update", "--scope", scope, "--json"]
         };
+        if let Some(ref url) = manifest_url {
+            if !url.is_empty() {
+                args.push("--update-manifest");
+                args.push(url.as_str());
+            }
+        }
         let result = run_portable_cli(&layout, &args)
             .map_err(|error| error.to_string())
             .and_then(|output| output_json(&output));
@@ -712,6 +807,7 @@ fn check_updates(_app: tauri::AppHandle, interactive: bool, scope: &'static str)
                     let mut settings = read_shell_settings(&layout);
                     settings.install_update_at_next_start = true;
                     settings.pending_update_scope = scope.to_owned();
+                    settings.pending_update_manifest_url = manifest_url.unwrap_or_default();
                     match write_shell_settings(&layout, &settings) {
                         Ok(()) => dialog(
                             PRODUCT_NAME,
@@ -841,11 +937,20 @@ fn http_loopback_url(url: &Url) -> bool {
         && url.port().is_some()
 }
 
+fn is_trusted_loopback_blob_url(url: &Url) -> bool {
+    url.scheme() == "blob"
+        && Url::parse(url.path())
+            .ok()
+            .is_some_and(|inner| trusted_loopback_url(&inner))
+}
+
 fn is_internal_webview_url(url: &Url) -> bool {
     url.as_str() == "about:blank"
+        || url.as_str() == "about:srcdoc"
         || url.scheme() == "tauri"
         || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
         || trusted_loopback_url(url)
+        || is_trusted_loopback_blob_url(url)
 }
 
 fn open_external_url(url: &Url) {
@@ -1344,9 +1449,58 @@ async fn portable_host_message(
             }
             Ok(Some(Value::Object(result)))
         }
-        "dsh-portable/import-data" => {
-            import_data_and_restart(app, &message)?;
+        "dsh-portable/open-update" => {
+            let scope = match message.get("scope").and_then(Value::as_str) {
+                Some("product") => "product",
+                Some("engine") => "engine",
+                _ => return Err("invalid update scope".to_owned()),
+            };
+            if message.get("offline").and_then(Value::as_bool) == Some(true)
+                || message.get("downloadFiles").and_then(Value::as_bool) == Some(true)
+            {
+                return Err("unsupported update mode".to_owned());
+            }
+            let manifest_url = message
+                .get("manifestUrl")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            if let Some(ref url) = manifest_url {
+                let trusted = if scope == "engine" {
+                    is_trusted_engine_manifest_url(url)
+                } else {
+                    is_trusted_product_manifest_url(url)
+                };
+                if !trusted {
+                    return Err("untrusted update manifest URL".to_owned());
+                }
+            }
+            check_updates(app, true, scope, manifest_url);
             Ok(None)
+        }
+        "dsh-portable/import-data" => {
+            let id = request_id(&message, "data-import-run-");
+            match import_data_and_restart(app, &message) {
+                Ok(()) => {
+                    if let Some(request_id) = id {
+                        let mut result = bridge_result("dsh-portable/import-data", request_id);
+                        result.insert("ok".to_owned(), Value::Bool(true));
+                        Ok(Some(Value::Object(result)))
+                    } else {
+                        Ok(None)
+                    }
+                }
+                Err(error) => {
+                    if let Some(request_id) = id {
+                        let mut result = bridge_result("dsh-portable/import-data", request_id);
+                        result.insert("ok".to_owned(), Value::Bool(false));
+                        result.insert("error".to_owned(), Value::String(error));
+                        Ok(Some(Value::Object(result)))
+                    } else {
+                        Err(error)
+                    }
+                }
+            }
         }
         "dsh-portable/restart-host" => {
             let id = request_id(&message, "host-restart-").ok_or("invalid request id")?;
@@ -1513,8 +1667,8 @@ fn setup_tray(app: &tauri::AppHandle, layout: &ProductLayout) -> tauri::Result<(
                     let _ = window.set_focus();
                 }
             }
-            "check-product-update" => check_updates(app.clone(), true, "product"),
-            "check-engine-update" => check_updates(app.clone(), true, "engine"),
+            "check-product-update" => check_updates(app.clone(), true, "product", None),
+            "check-engine-update" => check_updates(app.clone(), true, "engine", None),
             "startup-update" => {
                 if let Some(layout) = LAYOUT.get() {
                     let mut settings = read_shell_settings(layout);
@@ -1573,19 +1727,42 @@ fn apply_pending_update(layout: &ProductLayout) -> Result<(), String> {
     if !settings.install_update_at_next_start {
         return Ok(());
     }
-    run_portable_cli(
-        layout,
-        &[
-            "update",
-            "--scope",
-            settings.pending_update_scope.as_str(),
-            "--json",
-            "--no-browser",
-        ],
-    )
-    .map_err(|error| error.to_string())
-    .and_then(|output| output_json(&output))?;
+    let manifest_trusted = !settings.pending_update_manifest_url.is_empty()
+        && if settings.pending_update_scope == "engine" {
+            is_trusted_engine_manifest_url(&settings.pending_update_manifest_url)
+        } else {
+            is_trusted_product_manifest_url(&settings.pending_update_manifest_url)
+        };
+    let output = if manifest_trusted {
+        run_portable_cli(
+            layout,
+            &[
+                "update",
+                "--scope",
+                settings.pending_update_scope.as_str(),
+                "--json",
+                "--no-browser",
+                "--update-manifest",
+                settings.pending_update_manifest_url.as_str(),
+            ],
+        )
+    } else {
+        run_portable_cli(
+            layout,
+            &[
+                "update",
+                "--scope",
+                settings.pending_update_scope.as_str(),
+                "--json",
+                "--no-browser",
+            ],
+        )
+    };
+    output
+        .map_err(|error| error.to_string())
+        .and_then(|output| output_json(&output))?;
     settings.install_update_at_next_start = false;
+    settings.pending_update_manifest_url.clear();
     write_shell_settings(layout, &settings).map_err(|error| error.to_string())?;
     Ok(())
 }
@@ -1619,14 +1796,14 @@ fn start_dsh(app: tauri::AppHandle) {
                 {
                     thread::sleep(Duration::from_secs(2));
                     if update_settings.product_update_check_enabled {
-                        check_updates(app.clone(), false, "product");
+                        check_updates(app.clone(), false, "product", None);
                     }
                     if update_settings.engine_update_check_enabled {
                         let engine_app = app.clone();
                         thread::spawn(move || {
                             for _ in 0..300 {
                                 if !UPDATE_PROMPT_OPEN.load(Ordering::SeqCst) {
-                                    check_updates(engine_app, false, "engine");
+                                    check_updates(engine_app, false, "engine", None);
                                     return;
                                 }
                                 thread::sleep(Duration::from_millis(100));
@@ -1717,6 +1894,7 @@ fn main() {
             let initialization_script = build_initialization_script();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .initialization_script(initialization_script)
+                .disable_drag_drop_handler()
                 .on_navigation(|url| {
                     if is_internal_webview_url(url) {
                         return true;
@@ -1729,6 +1907,37 @@ fn main() {
                         open_external_url(&url);
                     }
                     NewWindowResponse::Deny
+                })
+                .on_download(|_webview, event| match event {
+                    DownloadEvent::Requested { url, destination } => {
+                        let allowed = trusted_loopback_url(&url)
+                            || is_trusted_loopback_blob_url(&url)
+                            || url.scheme() == "data";
+                        if !allowed {
+                            return false;
+                        }
+                        if !destination.is_absolute() {
+                            let fallback_dir = env::var_os("XDG_DOWNLOAD_DIR")
+                                .map(PathBuf::from)
+                                .or_else(|| {
+                                    env::var_os("HOME")
+                                        .map(|home| PathBuf::from(home).join("Downloads"))
+                                })
+                                .unwrap_or_else(env::temp_dir);
+                            let _ = fs::create_dir_all(&fallback_dir);
+                            let file_name = destination
+                                .file_name()
+                                .filter(|name| !name.is_empty())
+                                .map(PathBuf::from)
+                                .unwrap_or_else(|| PathBuf::from("download"));
+                            *destination = fallback_dir.join(file_name);
+                        } else if let Some(parent) = destination.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        true
+                    }
+                    DownloadEvent::Finished { .. } => true,
+                    _ => true,
                 })
                 .title(PRODUCT_NAME)
                 .inner_size(1280.0, 820.0)
@@ -1746,7 +1955,14 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !QUITTING.load(Ordering::SeqCst) {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let exit_on_close = LAYOUT
+                        .get()
+                        .is_some_and(|layout| read_shell_settings(layout).close_behavior == "exit");
+                    if exit_on_close {
+                        stop_and_exit(window.app_handle().clone());
+                    } else {
+                        let _ = window.hide();
+                    }
                 }
             }
         })
@@ -1892,5 +2108,51 @@ mod tests {
             .collect();
         assert_eq!(entries, vec!["launcher-settings.json"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn internal_webview_urls_allow_loopback_blobs_and_srcdoc_without_allowing_external_blobs() {
+        assert!(is_internal_webview_url(&Url::parse("about:blank").unwrap()));
+        assert!(is_internal_webview_url(&Url::parse("about:srcdoc").unwrap()));
+        assert!(is_internal_webview_url(
+            &Url::parse("http://127.0.0.1:3080/").unwrap()
+        ));
+        assert!(is_internal_webview_url(
+            &Url::parse("blob:http://127.0.0.1:3080/550e8400-e29b-41d4-a716-446655440000").unwrap()
+        ));
+        assert!(is_internal_webview_url(
+            &Url::parse("blob:http://localhost:3180/preview-id").unwrap()
+        ));
+        assert!(!is_internal_webview_url(
+            &Url::parse("blob:https://evil.example/550e8400").unwrap()
+        ));
+        assert!(!is_internal_webview_url(
+            &Url::parse("blob:http://127.0.0.1:9999/outside-range").unwrap()
+        ));
+        assert!(!is_internal_webview_url(
+            &Url::parse("https://example.com/").unwrap()
+        ));
+    }
+
+    #[test]
+    fn manifest_url_validation_accepts_only_trusted_github_release_paths() {
+        assert!(is_trusted_product_manifest_url(
+            "https://github.com/WSL043/DSH-Portable/releases/download/update-channel-stable/portable-update-linux-x64-0.9.25.json"
+        ));
+        assert!(is_trusted_product_manifest_url(
+            "https://github.com/WSL043/DSH-Portable/releases/download/update-channel-stable/portable-update-linux-arm64-0.9.26-rc.1.json"
+        ));
+        assert!(!is_trusted_product_manifest_url(
+            "https://github.com/WSL043/DSH-Portable/releases/download/update-channel-stable/portable-update-linux-x64-0.9.25.json?foo=1"
+        ));
+        assert!(!is_trusted_product_manifest_url(
+            "https://evil.example/WSL043/DSH-Portable/releases/download/update-channel-stable/portable-update-linux-x64-0.9.25.json"
+        ));
+        assert!(is_trusted_engine_manifest_url(
+            "https://github.com/WSL043/DSH-Portable-Updates/releases/download/update-channel-core-v0.3.0-rc.4/dsh-core-update-linux-x64.json"
+        ));
+        assert!(!is_trusted_engine_manifest_url(
+            "https://github.com/WSL043/DSH-Portable-Updates/releases/download/update-channel-core-v0.3.0-rc.4/dsh-core-update-linux-x64.json#frag"
+        ));
     }
 }

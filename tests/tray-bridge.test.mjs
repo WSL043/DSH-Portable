@@ -589,6 +589,8 @@ test('Portable uses one capability-aware host transport outside WebView2', async
       preferences: true,
       sessionProjection: true,
       clearWebCache: false,
+      closeToTray: false,
+      taskNotifications: false,
     },
   )
   assert.notEqual(runtime.ctx.workspaces.pickDirectory, original)

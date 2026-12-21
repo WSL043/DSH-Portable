@@ -659,3 +659,39 @@ test('moving the whole folder migrates only its owned workspace references', asy
     assert.equal(event.text, first.workspace, 'historical message content is not rewritten')
   }
 })
+
+test('moving the portable folder succeeds even when the old session directory contains OS metadata files like .DS_Store or Thumbs.db', async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), 'dsh-portable-metadata-move-'))
+  const firstRoot = path.join(parent, 'origin')
+  const movedRoot = path.join(parent, 'relocated')
+  const first = layoutForRoot(firstRoot)
+  await mkdir(first.workspace, { recursive: true })
+  await mkdir(path.dirname(first.portableMeta), { recursive: true })
+  await writeFile(first.portableMeta, `${JSON.stringify({ schemaVersion: 1, lastRoot: first.root, workspace: first.workspace })}\n`)
+
+  const oldProjectSessions = path.join(first.dshHome, 'sessions', projectKey(first.workspace))
+  const sessionDir = path.join(oldProjectSessions, 'session-meta-test')
+  await mkdir(sessionDir, { recursive: true })
+  await writeFile(path.join(oldProjectSessions, '.DS_Store'), 'mac-finder-metadata')
+  await writeFile(path.join(oldProjectSessions, 'Thumbs.db'), 'win-explorer-metadata')
+  await writeFile(
+    path.join(sessionDir, 'session.jsonl'),
+    `${JSON.stringify({ type: 'session', version: 0, id: 'session-meta-test', createdAt: 1, cwd: first.workspace })}\n`,
+  )
+
+  await rename(firstRoot, movedRoot)
+  const moved = layoutForRoot(movedRoot)
+  const result = await migratePortableRoot(moved)
+  assert.deepEqual(result, { moved: true, sessionCount: 1, storageCount: 0 })
+
+  const migratedHeader = JSON.parse((await readFile(
+    path.join(moved.dshHome, 'sessions', projectKey(moved.workspace), 'session-meta-test', 'session.jsonl'),
+    'utf8',
+  )).trim())
+  assert.equal(migratedHeader.cwd, moved.workspace)
+  assert.equal(JSON.parse(await readFile(moved.portableMeta, 'utf8')).lastRoot, moved.root)
+  // Unrelated files in the old directory are preserved rather than deleted or crashing migration.
+  const leftoverDir = path.join(moved.dshHome, 'sessions', projectKey(first.workspace))
+  assert.equal(await readFile(path.join(leftoverDir, '.DS_Store'), 'utf8'), 'mac-finder-metadata')
+  assert.equal(await readFile(path.join(leftoverDir, 'Thumbs.db'), 'utf8'), 'win-explorer-metadata')
+})

@@ -481,7 +481,11 @@
       "Check DSH-Portable Updates": "Check DSH-Portable Updates",
       "Check DeepSeek Harness Updates": "Check DeepSeek Harness Updates",
       "Quit": "Quit",
-      "The update could not be installed. The current version will start instead.": "The update could not be installed. The current version will start instead."
+      "The update could not be installed. The current version will start instead.": "The update could not be installed. The current version will start instead.",
+      "Select files": "Select files",
+      "Select folder": "Select folder",
+      "A task is still running. Wait for it to finish before importing data.": "A task is still running. Wait for it to finish before importing data.",
+      "The selected data package is missing or invalid.": "The selected data package is missing or invalid."
     },
     "keepCacheInPortableFolder": "Keep runtime and browser cache in the portable folder",
     "keepCacheInPortableFolderHint": "Avoids writing WebView2 and runtime cache to AppData (takes effect after restart).",
@@ -974,7 +978,11 @@
       "Check DSH-Portable Updates": "检查 DSH-Portable 更新",
       "Check DeepSeek Harness Updates": "检查 DeepSeek Harness 更新",
       "Quit": "退出",
-      "The update could not be installed. The current version will start instead.": "更新未能安装，已继续启动当前版本。"
+      "The update could not be installed. The current version will start instead.": "更新未能安装，已继续启动当前版本。",
+      "Select files": "选择文件",
+      "Select folder": "选择文件夹",
+      "A task is still running. Wait for it to finish before importing data.": "任务仍在运行；请等待完成后再导入数据。",
+      "The selected data package is missing or invalid.": "所选数据包不存在或无效。"
     },
     "keepCacheInPortableFolder": "将运行与浏览器缓存保存在便携目录内",
     "keepCacheInPortableFolderHint": "避免向 C 盘用户目录写入 WebView2 与运行环境缓存（重启后生效）。",
@@ -1324,7 +1332,11 @@
       "Check DSH-Portable Updates": "Portable の更新を確認",
       "Check DeepSeek Harness Updates": "コアの更新を確認",
       "Quit": "終了",
-      "The update could not be installed. The current version will start instead.": "アップデートをインストールできませんでした。代わりに現在のバージョンが起動します。"
+      "The update could not be installed. The current version will start instead.": "アップデートをインストールできませんでした。代わりに現在のバージョンが起動します。",
+      "Select files": "ファイルを選択",
+      "Select folder": "フォルダーを選択",
+      "A task is still running. Wait for it to finish before importing data.": "タスクが実行中です。完了してからデータを読み込んでください。",
+      "The selected data package is missing or invalid.": "選択したデータパッケージが見つからないか無効です。"
     },
     "title": "画面とデータ",
     "invalidResult": "操作結果が不完全です。再試行するか、サポートレポートを出力してください。",
@@ -1817,7 +1829,11 @@
       "Check DSH-Portable Updates": "Verifique las actualizaciones DSH-Portable",
       "Check DeepSeek Harness Updates": "Verifique DeepSeek Harness actualizaciones",
       "Quit": "dejar de fumar",
-      "The update could not be installed. The current version will start instead.": "No se pudo instalar la actualización. En su lugar, se iniciará la versión actual."
+      "The update could not be installed. The current version will start instead.": "No se pudo instalar la actualización. En su lugar, se iniciará la versión actual.",
+      "Select files": "Seleccionar archivos",
+      "Select folder": "Seleccionar carpeta",
+      "A task is still running. Wait for it to finish before importing data.": "Hay una tarea en curso. Espere a que termine antes de importar datos.",
+      "The selected data package is missing or invalid.": "El paquete de datos seleccionado no existe o no es válido."
     },
     "title": "Escritorio y datos",
     "invalidResult": "La operación arrojó un resultado incompleto. Vuelva a intentar o exporte un informe de soporte.",
@@ -2310,7 +2326,11 @@
       "Check DSH-Portable Updates": "Vérifiez les mises à jour DSH-Portable",
       "Check DeepSeek Harness Updates": "Vérifiez les mises à jour DeepSeek Harness",
       "Quit": "Quitter",
-      "The update could not be installed. The current version will start instead.": "La mise à jour n'a pas pu être installée. La version actuelle démarrera à la place."
+      "The update could not be installed. The current version will start instead.": "La mise à jour n'a pas pu être installée. La version actuelle démarrera à la place.",
+      "Select files": "Sélectionner des fichiers",
+      "Select folder": "Sélectionner un dossier",
+      "A task is still running. Wait for it to finish before importing data.": "Une tâche est en cours. Attendez la fin avant d’importer des données.",
+      "The selected data package is missing or invalid.": "Le paquet de données sélectionné est introuvable ou invalide."
     },
     "title": "Bureau et données",
     "invalidResult": "L'opération a renvoyé un résultat incomplet. Réessayez ou exportez un rapport de support.",
@@ -2803,7 +2823,11 @@
       "Check DSH-Portable Updates": "Überprüfen Sie DSH-Portable Updates",
       "Check DeepSeek Harness Updates": "Überprüfen Sie DeepSeek Harness Updates",
       "Quit": "Hör auf",
-      "The update could not be installed. The current version will start instead.": "Das Update konnte nicht installiert werden. Stattdessen wird die aktuelle Version gestartet."
+      "The update could not be installed. The current version will start instead.": "Das Update konnte nicht installiert werden. Stattdessen wird die aktuelle Version gestartet.",
+      "Select files": "Dateien auswählen",
+      "Select folder": "Ordner auswählen",
+      "A task is still running. Wait for it to finish before importing data.": "Eine Aufgabe läuft noch. Warten Sie auf den Abschluss, bevor Sie Daten importieren.",
+      "The selected data package is missing or invalid.": "Das ausgewählte Datenpaket fehlt oder ist ungültig."
     },
     "title": "Desktop und Daten",
     "invalidResult": "Der Vorgang hat ein unvollständiges Ergebnis zurückgegeben. Versuchen Sie es erneut oder exportieren Sie einen Supportbericht.",
@@ -3296,7 +3320,11 @@
       "Check DSH-Portable Updates": "Проверьте обновления DSH-Portable",
       "Check DeepSeek Harness Updates": "Проверьте обновления DeepSeek Harness",
       "Quit": "Выйти",
-      "The update could not be installed. The current version will start instead.": "Обновление не удалось установить. Вместо этого запустится текущая версия."
+      "The update could not be installed. The current version will start instead.": "Обновление не удалось установить. Вместо этого запустится текущая версия.",
+      "Select files": "Выбрать файлы",
+      "Select folder": "Выбрать папку",
+      "A task is still running. Wait for it to finish before importing data.": "Задача ещё выполняется. Дождитесь завершения перед импортом данных.",
+      "The selected data package is missing or invalid.": "Выбранный пакет данных отсутствует или повреждён."
     },
     "title": "Рабочий стол и данные",
     "invalidResult": "Операция вернула неполный результат. Повторите попытку или экспортируйте отчет поддержки.",
@@ -3789,7 +3817,11 @@
       "Check DSH-Portable Updates": "Verifique as atualizações DSH-Portable",
       "Check DeepSeek Harness Updates": "Verifique as atualizações DeepSeek Harness",
       "Quit": "Sair",
-      "The update could not be installed. The current version will start instead.": "A atualização não pôde ser instalada. A versão atual será iniciada em seu lugar."
+      "The update could not be installed. The current version will start instead.": "A atualização não pôde ser instalada. A versão atual será iniciada em seu lugar.",
+      "Select files": "Selecionar arquivos",
+      "Select folder": "Selecionar pasta",
+      "A task is still running. Wait for it to finish before importing data.": "Uma tarefa ainda está em execução. Aguarde a conclusão antes de importar dados.",
+      "The selected data package is missing or invalid.": "O pacote de dados selecionado não existe ou é inválido."
     },
     "title": "Área de trabalho e dados",
     "invalidResult": "A operação retornou um resultado incompleto. Tente novamente ou exporte um relatório de suporte.",
