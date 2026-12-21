@@ -1192,8 +1192,8 @@ async function migrateSessionDirectory(dshHome, before, after) {
 
   const resolvedRoot = path.resolve(root)
   const resolvedSourceDir = path.resolve(sourceDir)
-  if (existsSync(resolvedSourceDir)
-    && resolvedSourceDir.startsWith(`${resolvedRoot}${path.sep}`)
+  if (resolvedSourceDir.startsWith(`${resolvedRoot}${path.sep}`)
+    && existsSync(resolvedSourceDir)
     && comparable(resolvedSourceDir) !== comparable(targetDir)) {
     for (const entry of await readdir(resolvedSourceDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue

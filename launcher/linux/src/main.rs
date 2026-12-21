@@ -729,7 +729,9 @@ fn is_trusted_product_manifest_url(raw: &str) -> bool {
     let path = parsed.path();
     let Some(rest) = path
         .strip_prefix("/WSL043/DSH-Portable/releases/download/update-channel-stable/")
-        .or_else(|| path.strip_prefix("/WSL043/DSH-Portable/releases/download/update-channel-candidate/"))
+        .or_else(|| {
+            path.strip_prefix("/WSL043/DSH-Portable/releases/download/update-channel-candidate/")
+        })
     else {
         return false;
     };
@@ -2113,7 +2115,9 @@ mod tests {
     #[test]
     fn internal_webview_urls_allow_loopback_blobs_and_srcdoc_without_allowing_external_blobs() {
         assert!(is_internal_webview_url(&Url::parse("about:blank").unwrap()));
-        assert!(is_internal_webview_url(&Url::parse("about:srcdoc").unwrap()));
+        assert!(is_internal_webview_url(
+            &Url::parse("about:srcdoc").unwrap()
+        ));
         assert!(is_internal_webview_url(
             &Url::parse("http://127.0.0.1:3080/").unwrap()
         ));
