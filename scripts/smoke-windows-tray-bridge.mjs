@@ -550,7 +550,7 @@ try {
     await writeSmokeScreenshot(screenshotPath, Buffer.from(screenshot.data, 'base64'))
   }
   if (installedScreenshotPath) {
-    await selectPluginTab(['Installed', '已安装'], 'official Installed tab')
+    await selectPluginTab(['My plugins', '我的', 'Installed', '已安装'], 'official Installed tab')
     await waitForValue(client, 'document.querySelectorAll(\'[data-plugin-panel] [data-plugin-package]\').length', value => value > 0, 'official Installed screenshot inventory')
     const screenshot = await client.send('Page.captureScreenshot', { format: 'png', fromSurface: true })
     await writeSmokeScreenshot(installedScreenshotPath, Buffer.from(screenshot.data, 'base64'))
