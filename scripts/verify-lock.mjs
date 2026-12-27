@@ -14,7 +14,8 @@ const [lockfile, upstream] = await Promise.all([
 ])
 
 const runtimePackage = JSON.parse(await readFile(path.join(path.dirname(path.resolve(lockfileName)), 'package.json'), 'utf8'))
-const officeZipVersion = runtimePackage.overrides?.['@deepseek-ai/libreoffice-kit@0.0.1']?.fflate
+const officeZipVersion = runtimePackage.overrides?.['fflate@>=0.8.0 <0.8.3']
+  ?? runtimePackage.overrides?.['@deepseek-ai/libreoffice-kit@0.0.1']?.fflate
 if (lockfile.packages?.['node_modules/@deepseek-ai/libreoffice-kit']) {
   assert.equal(officeZipVersion, '0.8.3', 'Office ZIP parser uses the reviewed denial-of-service fix')
   for (const [name, entry] of Object.entries(lockfile.packages)) {

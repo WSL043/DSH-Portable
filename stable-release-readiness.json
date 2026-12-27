@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "dshReviewedCommit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
-  "dshNpmIntegrity": "sha512-oFCpk2UMNSwwVECCq7HIbOD7zwg7z9CXkaDKXhUd00AdsE7fG6WFd4P32AN+qmO+uwvloK5QqHMReu1823p37Q==",
+  "dshReviewedCommit": "a27af8b2726eccfcbdbffc1c79b5100248bb81bc",
+  "dshNpmIntegrity": "sha512-Z255EeeCHrUA7b/4Wp2nR0NvlpqN/rG2Yd3Axci4/7ddnvGd/gsjLcnGjVSIEDp07eav5ZRci3g16hSOmHbJfQ==",
   "historicalSessionMigration": {
     "status": "upstream-limitation",
     "fixture": "released-descriptor-v2",
     "restored": false,
-    "evidence": "WSL043/DSH-Portable-Updates Sync verified DSH core Run 50627856393 across all five platforms (windows-x64, macos-arm64, macos-x64, linux-x64, linux-arm64) on exact official 0.3.0-rc.4 (22a53e17f6b4c38096bfa655da76c46f2f9887b3); core left unmodified per docs/stable-release-runbook.md",
-    "reason": "Released 0.1.1-rc.2 descriptor-v2 subagents remain a documented upstream limitation on unpatched official 0.3.0-rc.4 cores; Portable does not mutate @deepseek-ai/dsh-session-format-v0-to-v1 on modern cores."
+    "evidence": "WSL043/DSH-Portable-Updates Sync verified DSH core Run 51977625320 across all five platforms (windows-x64, macos-arm64, macos-x64, linux-x64, linux-arm64) on exact official 0.4.0-rc.1 (a27af8b2726eccfcbdbffc1c79b5100248bb81bc, baseline sourceSha 2ec4635b1b0ccbdd995c53fe25dfead8f283cdee); core left unmodified per docs/stable-release-runbook.md",
+    "reason": "Released 0.1.1-rc.2 descriptor-v2 subagents remain a documented upstream limitation on unpatched official 0.4.0-rc.1 cores; Portable does not mutate @deepseek-ai/dsh-session-format-v0-to-v1 on modern cores."
   },
   "dependencySecurity": {
     "status": "passed",
-    "evidence": "docs/bundled-dependency-security.md; app/package.json security overrides verified in app/package-lock.json (Node 24.22.3, Zod 4.6.7, fflate 0.8.3, undici 8.12.4/7.30.5, semver 7.8.6, fast-uri 3.1.9, @modelcontextprotocol/client 2.3.0, source-bound pnpm 11.11.0); signed CUA native helpers hydrated and Authenticode-verified on Windows",
+    "evidence": "docs/bundled-dependency-security.md; app/package.json security overrides verified in app/package-lock.json (Node 24.22.3, Zod 4.6.7, fflate 0.8.3, undici 8.12.4/7.30.5, semver 7.8.6, fast-uri 3.1.9, @modelcontextprotocol/client 2.3.0, @modelcontextprotocol/server 2.3.0, source-bound pnpm 11.11.0); tar@7.5.24 retained on v7 because @deepseek-ai/dsh-upstream-skills relies on tar v7 list() stream API; signed CUA native helpers hydrated and Authenticode-verified on Windows",
     "reason": "Selected Native product packages Node 24.22.3, Zod 4.6.7, reviewed pnpm 11.11.0, and patched transitive security overrides verified by verify-lock.mjs and CI security regression gates."
   }
 }

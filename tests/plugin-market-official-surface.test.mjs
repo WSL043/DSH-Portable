@@ -139,3 +139,13 @@ test('legacy recovery cancellation requires a valid API fixture and rejects writ
     {...fixture,bytes:0},{...fixture,bytes:2*1024*1024+1},{...fixture,sha256:'invalid'}])
     assert.throws(()=>assertMaintenanceReadOnly(reads,invalid),/valid owned profile fixture/)
 })
+
+test('Windows plugin UI smokes accept both 0.4.x My plugins and 0.3.x Installed tab labels', async () => {
+  const [marketSmoke, traySmoke] = await Promise.all([
+    readFile(new URL('../scripts/smoke-windows-market-categories.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../scripts/smoke-windows-tray-bridge.mjs', import.meta.url), 'utf8'),
+  ])
+  for (const [name, source] of [['smoke-windows-market-categories.mjs', marketSmoke], ['smoke-windows-tray-bridge.mjs', traySmoke]]) {
+    assert.match(source, /\['My plugins', '我的', 'Installed', '已安装'\]/, name)
+  }
+})

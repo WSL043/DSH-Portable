@@ -329,7 +329,7 @@ try {
       }), Boolean, 'return to official Installed')
     } else {
       await until(expression(() => Boolean(document.querySelector('[data-plugin-panel]'))
-        && [['Installed', '已安装'], ['Discover', '发现']].every(names => [...document.querySelectorAll('[role="tab"]')].some(item =>
+        && [['My plugins', '我的', 'Installed', '已安装'], ['Discover', '发现']].every(names => [...document.querySelectorAll('[role="tab"]')].some(item =>
           names.includes(item.textContent.trim()) && item.getBoundingClientRect().width > 0))
         && [...document.querySelectorAll('button')].some(item => /^(?:Add plugin|添加插件)$/.test(item.textContent.trim()))
         && !/Reading plugins…|正在读取插件…|Could not read all plugins|无法读取全部插件/.test(document.body.innerText)), Boolean, 'official empty Installed list loaded')

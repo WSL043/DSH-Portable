@@ -135,11 +135,19 @@ try {
   appBootPath = createRequire(dshManifestPath).resolve('@deepseek-ai/dsh-app-boot')
 }
 const appBoot = await import(pathToFileURL(appBootPath).href)
-if (typeof appBoot.createProfileResolutionGeneration === 'function') {
-  const generation = await appBoot.createProfileResolutionGeneration({
-    installAnchor: dshManifestPath,
-    home: path.join(appDir, '.resolution-verification-only'),
-  })
+const resolveManagedIntegrations = typeof appBoot.createProfileResolutionGeneration === 'function'
+  ? () => appBoot.createProfileResolutionGeneration({
+      installAnchor: dshManifestPath,
+      home: path.join(appDir, '.resolution-verification-only'),
+    })
+  : typeof appBoot.createRuntimeResolution === 'function'
+    ? () => appBoot.createRuntimeResolution({
+        installAnchor: path.join(appDir, 'package.json'),
+        home: path.join(appDir, '.resolution-verification-only'),
+      })
+    : null
+if (resolveManagedIntegrations) {
+  const generation = await resolveManagedIntegrations()
   for (const [name, directory] of [
     ['@wsl043/dsh-portable-desktop-bridge', desktopBridgeRoot],
     ['@wsl043/dsh-portable-plugin-market', marketRoot],
