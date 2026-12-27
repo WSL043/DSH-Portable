@@ -2,19 +2,19 @@
   "schemaVersion": 1,
   "dsh": {
     "package": "@deepseek-ai/dsh",
-    "version": "0.3.0-rc.4",
-    "tag": "dsh-v0.3.0-rc.4",
+    "version": "0.4.0-rc.1",
+    "tag": "dsh-v0.4.0-rc.1",
     "sourceRepository": "https://github.com/deepseek-ai/deepseek-harness",
-    "reviewedCommit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
-    "noticesSha256": "bfec7ef19267a374b551bdc66cdc8797d3eb8f887a1d75b91c4887657d55ed50",
+    "reviewedCommit": "a27af8b2726eccfcbdbffc1c79b5100248bb81bc",
+    "noticesSha256": "3d90f72373485bffaf68736251cd18debe4b2cd52e3f03d9320dd5a9450cc61e",
     "buildProfile": "official",
     "packageManager": "pnpm@11.28.5",
     "packedFamilies": {
-      "dsh": 444,
+      "dsh": 449,
       "vendor": 18,
       "landlock": 0
     },
-    "integrity": "sha512-oFCpk2UMNSwwVECCq7HIbOD7zwg7z9CXkaDKXhUd00AdsE7fG6WFd4P32AN+qmO+uwvloK5QqHMReu1823p37Q==",
+    "integrity": "sha512-Z255EeeCHrUA7b/4Wp2nR0NvlpqN/rG2Yd3Axci4/7ddnvGd/gsjLcnGjVSIEDp07eav5ZRci3g16hSOmHbJfQ==",
     "buildDependencies": {
       "zod": {
         "version": "4.6.7",
