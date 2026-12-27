@@ -18,9 +18,9 @@ const copy = {
     starProject: "GitHub ↗",
     starInvite: "Find it useful? Use the Star button at the top right of the GitHub repository, or share it with someone who needs a portable DSH workspace.",
     starAction: "View on GitHub ↗",
-    nativeTitle: "Familiar controls. Consistent details.",
+    nativeTitle: "Three native desktop shells. Consistent details.",
     nativeText:
-      "Sidebar controls, back and forward, and keyboard shortcuts. Light or dark, the way you prefer.",
+      "Windows, macOS, and Linux native shells support native file and folder pickers, download handling, sidebar and navigation shortcuts, light or dark themes, and 8 UI languages.",
     skip: "Skip to content",
     navPortable: "Portable",
     navChoice: "Which to choose",
@@ -38,13 +38,13 @@ const copy = {
     migrationGuide: "Read the migration guide ↗",
     factNodeValue: "One folder",
     factLauncher:
-      "Sessions, settings, plugins, and the default workspace stay together in the portable directory.",
+      "Sessions, settings, plugins, and the default workspace stay together in the portable directory, with isolated runtime and browser caches.",
     factFiles:
-      "After fully exiting, copy the whole folder to a USB drive or a computer with the same OS and architecture.",
+      "After fully exiting, copy the whole folder to a USB drive or a computer with the same OS and architecture, or export plain/encrypted migration archives.",
     downloadsKicker: "Get DSH-Portable",
     downloadsTitle: "Choose your platform",
     downloadsIntro:
-      "Choose your operating system and architecture. Downloads are hosted on GitHub Releases.",
+      "Downloads below are 0.x stable (currently v0.9.26), hosted on GitHub Releases. See Portable editions above for the 1.x Windows x64 release candidate.",
     recommended: "Recommended",
     windowsPortable: "Windows portable",
     windowsPortableText:
@@ -58,9 +58,13 @@ const copy = {
     archiveText: "Release notes and other builds",
     portableZip: "Portable ZIP",
     portableZipText: "Extract and run. Data stays in the same directory.",
+    macosNote:
+      'macOS builds are ad-hoc signed and not Apple notarized. If blocked on first launch, Control-click the app and choose Open. <a href="https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.en.md#macos">First-launch guide ↗</a>',
     linuxAppText:
-      "Grant execute permission and run. Data stays in the adjacent directory.",
+      "Grant execute permission and run. Data stays in the adjacent DSH-Portable-data directory.",
     completeFolder: "Complete portable directory",
+    linuxNote:
+      'Requires system WebKitGTK 4.1 and AppIndicator. When moving an AppImage, copy the adjacent <code>DSH-Portable-data</code> folder with it. <a href="https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.en.md#linux">Linux guide ↗</a>',
     offlineUpdateGuide: "Offline update guide ↗",
     portableUpdateAssets: "Portable update files",
     portableUpdateAssetsText: "Get the original manifest, signature, and ZIP named by the manifest",
@@ -68,14 +72,30 @@ const copy = {
     coreUpdateAssetsText: "Choose JSON, .sig, and ZIP for the same platform and version",
     offlineUpdateNote: "Update files are for an existing installation. The complete offline ZIP above includes WebView2 for first-time deployment. See the offline update guide for download steps.",
     downloadTrust:
-      'Windows files are not digitally signed and may trigger SmartScreen or a Windows Security false positive; download only from GitHub Releases, compare the checksums, and see the <a href=\"https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.en.md#windows-security-removed-the-program-or-blocked-it\">user guide</a> if a file is removed. User data stays in <code>data/</code> and the default workspace in <code>workspace/</code>. <a href="https://github.com/WSL043/DSH-Portable/blob/main/CODE_SIGNING.md">Read the code-signing policy</a>.',
+      'Windows files are not digitally signed and may trigger SmartScreen or a Windows Security false positive; download only from GitHub Releases, compare the checksums, and see the <a href="https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.en.md#windows-security-removed-the-program-or-blocked-it">user guide</a> if a file is removed. User data stays in <code>data/</code> and the default workspace in <code>workspace/</code>. <a href="https://github.com/WSL043/DSH-Portable/blob/main/CODE_SIGNING.md">Read the code-signing policy</a>.',
     allDownloads: "View Release",
     checksums: "Checksums",
     marketText:
-      "Portable ships without preinstalled community plugins. Install and manage them in DSH’s Plugins page.",
-    repairTitle: "A clearer path to diagnosis.",
+      "Portable ships without preinstalled community plugins. Install and manage them in DSH’s Plugins page; all plugin state stays inside your portable folder.",
+    pluginIndexLabel: "DISCOVER / COMMUNITY INDEX",
+    pluginIndexTitle: "Add the community index on demand",
+    pluginIndexText:
+      "Open Plugins → Experimental plugins in DSH to enable Custom plugin indexes, then add the community index URL in Discover to browse and update plugins.",
+    copyUrl: "Copy URL",
+    pluginTerminalLabel: "ISOLATED CLI",
+    pluginTerminalTitle: "Dedicated DSH Terminal, no PATH edits",
+    pluginTerminalText:
+      "Run <code>dsh.exe</code> on Windows, or open DSH Terminal from the menu or tray on macOS and Linux, to run standard <code>dsh plugin</code> commands; moving the folder updates paths automatically.",
+    pluginGuideLink: "Read the plugin & CLI guide ↗",
+    statusStableLabel: "Current stable",
+    statusContractLabel: "Shell contract",
+    statusCoresLabel: "5-platform verified core window",
+    statusCoresValue: "0.4.0-rc.1 · 0.4.0-alpha.3/2/1 · 0.3.0-rc.5",
+    statusOneXLabel: "1.x official Desktop RC",
+    statusOneXValue: "v1.0.0-rc.1 (Windows x64)",
+    repairTitle: "Isolated caches. Traceable migration and recovery.",
     repairText:
-      "Startup records and support reports help trace problems. Repair tools rebuild reproducible components while keeping user data.",
+      "Runtime and WebView caches stay isolated per portable folder. Plain or encrypted data migration, startup records, sanitized support reports, and repair tools protect your personal data.",
     faqTitle: "Common questions",
     faqOfficialQ: "Is this an official DeepSeek desktop app?",
     faqOfficialA:
@@ -85,16 +105,16 @@ const copy = {
       "No separate Node.js installation is needed to use a packaged stable 0.x build. That is a runtime fact, not the main difference from the official installer.",
     faqDataQ: "Will copying the folder lose my sessions?",
     faqDataA:
-      "Fully exit, then copy the whole folder to a USB drive or a computer with the same OS and architecture. Sessions, settings, plugins, and the default workspace move together.",
+      "Fully exit, then copy the whole folder to a USB drive or a computer with the same OS and architecture. Sessions, settings, plugins, and the default workspace move together. You can also export plain or encrypted migration archives from Settings.",
     faqLineQ: "Stable 0.x or the 1.0 preview?",
     faqLineA:
-      'If you need a portable edition, start with stable 0.x for Windows, macOS, or Linux. The 1.0 preview runs the official desktop app itself; it is a Windows x64 release candidate and can sit next to 0.x. <a href="../guides/official-desktop-portable.html">About the 1.0 preview</a> (in Chinese).',
+      'If you need a portable edition, start with stable 0.x for Windows, macOS, or Linux. The 1.0 preview (currently v1.0.0-rc.1) runs the unmodified official desktop app on Windows x64 with Shift-launch offline maintenance and rollback, while keeping the official default workspace in Documents. Both can sit side by side. <a href="../guides/official-desktop-portable.html">About the 1.0 preview</a> (in Chinese).',
     faqDefenderQ: "What if Windows Security removed the program?",
     faqDefenderA:
       'Release files are not digitally signed yet and are occasionally misjudged. Download only from GitHub Releases and compare the checksums; the <a href="https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.en.md#windows-security-removed-the-program-or-blocked-it">user guide</a> covers restoring the file and reporting the false positive.',
     faqUpdateQ: "Will an update overwrite my data?",
     faqUpdateA:
-      "Portable and core update separately, and you can choose a core version. Updates keep user data and the workspace in place; data-preserving rollback and recovery tools are included.",
+      "Portable and the official core update separately under Shell Contract 4, with up to five verified core versions across five platforms (currently 0.3.0-rc.5 through 0.4.0-rc.1), custom mirrors, and offline file updates. Updates keep user data and the workspace in place, with data-preserving rollback and recovery tools.",
     footerCommunity: "Independent community distribution",
     sourceCode: "Source code",
     support: "Support",
@@ -107,17 +127,17 @@ const copy = {
     stageBoundary: "Independent community project · Same-platform moves",
     sceneHint: "Actual interface captures · Hover to change the viewing angle",
     followSystem: "Use system appearance",
-    folderRuntime: "Program components and runtime",
-    folderData: "Sessions, settings, and plugins",
+    folderRuntime: "Bundled runtime & isolated cache",
+    folderData: "Sessions, settings, plugins & logs",
     folderWorkspace: "Your default workspace",
     folderFoot: "Your work stays where you choose.",
     factFilesTitle: "Move and resume",
     factBoundaryTitle: "Updates keep your data",
     factBoundary:
-      "Portable and core update separately, with core-version choice; user data and workspace remain in place.",
+      "Portable and the official core update separately under Shell Contract 4, with custom update mirrors and offline file updates; user data and workspace remain in place.",
     factRecoveryTitle: "Recovery when needed",
     factRecovery:
-      "Rollback, checks, targeted repair, and recovery tools help fix issues while preserving personal data.",
+      "Automatic health rollback, checks, targeted repair, sanitized support reports, and DSH-Recovery.exe help resolve issues while preserving personal data.",
     choiceTitle: "Official desktop or portable?",
     choiceIntro:
       "We recommend the official desktop app for most users. Choose DSH-Portable if you want to carry the app and data together in one folder.",
@@ -130,9 +150,9 @@ const copy = {
     choicePortableLabel: "DSH-PORTABLE",
     choicePortableTitle: "The portable edition of DeepSeek Harness",
     choicePortableInstall:
-      "Stable 0.x supports Windows, macOS, and Linux, without installation or PATH changes.",
+      "Stable 0.x supports Windows, macOS, and Linux (5 platform builds), without installation or PATH changes.",
     choicePortableUpdates:
-      "Portable and core update separately, with core-version choice.",
+      "Portable and core update separately, with custom mirrors, offline file updates, and core-version choice.",
     choicePortableMove:
       "After fully exiting, copy the folder to a USB drive or a computer on the same platform.",
     choicePortableFit:
@@ -143,23 +163,23 @@ const copy = {
     linesTitle: "Portable editions",
     linesIntro:
       "If you need a portable edition, start with stable 0.x.",
-    stableLineLabel: "CURRENT DOWNLOAD",
+    stableLineLabel: "CURRENT STABLE · v0.9.26",
     stableLineTitle: "Stable 0.x (Native)",
     stableLineText:
-      '<ul class="line-points"><li>Stable 0.x supports Windows, macOS, and Linux.</li><li>Portable and the core update separately; choose among up to five verified core versions.</li><li>No install and no system changes; copy the folder to take it with you.</li></ul><p><a href="#downloads">See downloads</a></p>',
-    developmentLineLabel: "RELEASE CANDIDATE",
+      '<ul class="line-points"><li>Stable 0.x supports Windows x64, macOS (arm64 / x64), and Linux (x64 / arm64).</li><li>Under Shell Contract 4, Portable and the official DSH core update separately across five platforms, currently verified from 0.3.0-rc.5 through 0.4.0-rc.1 (up to five versions).</li><li>No install and no system PATH changes; copy the folder or export a migration archive to take it with you.</li></ul><p><a href="#downloads">See downloads</a></p>',
+    developmentLineLabel: "RELEASE CANDIDATE · v1.0.0-rc.1",
     developmentLineTitle: "1.0 line: runs the official desktop app itself",
     developmentLineText:
-      '<ul class="line-points"><li>Sessions, settings, plugins, and sign-in travel with the folder.</li><li>When the official app ships a new version, "Install and Restart" inside the app follows it.</li><li>Windows x64 release candidate. Extract it into a separate folder.</li></ul><p><a href="https://github.com/WSL043/DSH-Portable/releases/tag/v1.0.0-rc.1">Download the release candidate</a> · <a href="../guides/official-desktop-portable.html">About the 1.0 preview</a></p>',
+      '<ul class="line-points"><li>Runs unmodified signed official Desktop binaries (Authenticode and SHA-512 verified); sessions, settings, plugins, and sign-in stay in the folder while the official default workspace remains in Documents.</li><li>When the official app ships a new version, "Install and Restart" follows it with automatic rollback on startup failure; hold Shift at launch for offline update, repair, and rollback.</li><li>Windows x64 release candidate (full and lite ZIPs). Extract it into a separate folder.</li></ul><p><a href="https://github.com/WSL043/DSH-Portable/releases/tag/v1.0.0-rc.1">Download the release candidate</a> · <a href="../guides/official-desktop-portable.html">About the 1.0 preview</a></p>',
     pluginsTitle: "Plugin tools,<br>kept in your folder.",
     desktopTitle: "Controlled updates. Your data stays put.",
     desktopIntro:
-      "Portable and core can update separately, with compatible core versions to choose from. Rollback and recovery tools help preserve personal data.",
+      "Native shells on three platforms, independent Shell Contract 4 core updates, and data-preserving migration, rollback, and recovery tools.",
     shortcutSidebar: "Sidebar",
     shortcutFullscreen: "Full screen",
     updateTitle: "Portable and core update separately.",
     updateText:
-      "Choose a compatible core version in update settings. Data-preserving rollback and recovery tools keep your work in place.",
+      "Compatible official cores enter the 5-platform stable channel independently (up to five verified versions); custom update mirrors and Windows offline Get files / Update from file are built in.",
   },
 };
 
@@ -172,7 +192,9 @@ const zhCopy = new Map(
 const languageSwitch = document.querySelector("[data-language-switch]");
 const motionControl = document.querySelector("[data-motion-control]");
 const productShot = document.querySelector("[data-product-shot]");
+const productShotLight = document.querySelector("[data-product-shot-light]");
 const migrationGuide = document.querySelector("[data-migration-guide]");
+const pluginGuide = document.querySelector("[data-plugin-guide]");
 const systemMotionPreference = window.matchMedia(
   "(prefers-reduced-motion: reduce)",
 );
@@ -259,8 +281,10 @@ function setLanguage(language) {
   applyLanguageChrome(lang);
 }
 
+const copyResetCleanups = [];
 function applyLanguageChrome(lang) {
   pageLanguage = lang;
+  for (const cancel of copyResetCleanups) cancel();
   document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
   document.querySelector("[data-i18n='downloadFor']").textContent =
     primaryLabel(lang, platform);
@@ -279,10 +303,53 @@ function applyLanguageChrome(lang) {
     lang === "en"
       ? "DeepSeek Harness workspace in DSH-Portable"
       : "DSH-Portable 中的 DeepSeek Harness 桌面工作台";
+  if (productShotLight) {
+    productShotLight.src = `${assetBase}${lang === "en" ? "dsh-workspace-0.6.4.png" : "dsh-interface-zh-light.png"}`;
+  }
   migrationGuide.href =
     lang === "en"
       ? "https://github.com/WSL043/DSH-Portable/blob/main/docs/move-between-computers.en.md"
       : "https://github.com/WSL043/DSH-Portable/blob/main/docs/move-between-computers.md";
+  if (pluginGuide) {
+    pluginGuide.href =
+      lang === "en"
+        ? "https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.en.md#plugins"
+        : "https://github.com/WSL043/DSH-Portable/blob/main/docs/user-guide.zh-CN.md#插件";
+  }
+  const labels =
+    lang === "en"
+      ? {
+          "[data-brand-home]": ["aria-label", "DSH-Portable home"],
+          "[data-primary-nav]": ["aria-label", "Primary"],
+          "[data-handoff-list]": ["aria-label", "Move the folder"],
+          "[data-status-strip]": ["aria-label", "Current release and channel status"],
+          "[data-platform-tablist]": ["aria-label", "Operating system"],
+          "[data-mac-arch-group]": ["aria-label", "Mac architecture"],
+          "[data-linux-arch-group]": ["aria-label", "Linux architecture"],
+          "[data-screenshot]": ["aria-label", "Enlarge desktop navigation screenshot"],
+          "[data-desktop-shot-img]": ["alt", "Portable dark desktop navigation bar and menu"],
+          ".screenshot-dialog": ["aria-label", "Screenshot preview"],
+          "[data-close-screenshot]": ["aria-label", "Close screenshot"],
+          ".float-bar": ["aria-label", "Quick"],
+        }
+      : {
+          "[data-brand-home]": ["aria-label", "DSH-Portable 首页"],
+          "[data-primary-nav]": ["aria-label", "主导航"],
+          "[data-handoff-list]": ["aria-label", "移动便携文件夹"],
+          "[data-status-strip]": ["aria-label", "当前版本与通道状态"],
+          "[data-platform-tablist]": ["aria-label", "选择操作系统"],
+          "[data-mac-arch-group]": ["aria-label", "选择 Mac 架构"],
+          "[data-linux-arch-group]": ["aria-label", "选择 Linux 架构"],
+          "[data-screenshot]": ["aria-label", "放大查看原生桌面导航栏截图"],
+          "[data-desktop-shot-img]": ["alt", "DSH-Portable 暗色原生桌面导航栏与菜单"],
+          ".screenshot-dialog": ["aria-label", "截图预览"],
+          "[data-close-screenshot]": ["aria-label", "关闭截图预览"],
+          ".float-bar": ["aria-label", "快速跳转"],
+        };
+  for (const [selector, [attr, value]] of Object.entries(labels)) {
+    const el = document.querySelector(selector);
+    if (el) el.setAttribute(attr, value);
+  }
 }
 
 const platformTabs = [...document.querySelectorAll("[data-platform-tab]")];
@@ -427,7 +494,6 @@ function applyTheme(save = false) {
         ? "切换到暗色"
         : "切换到亮色",
   );
-  themeToggle.setAttribute("aria-pressed", String(light));
   document
     .querySelector("#follow-system")
     .setAttribute("aria-pressed", String(themeMode === "system"));
@@ -451,6 +517,12 @@ document.querySelector("#follow-system").addEventListener("click", () => {
 systemTheme.addEventListener("change", () => {
   if (themeMode === "system") applyTheme();
 });
+addEventListener("storage", (event) => {
+  if (event.key !== "dsh-portable-theme") return;
+  const next = event.newValue || "system";
+  themeMode = ["light", "dark", "system"].includes(next) ? next : "system";
+  applyTheme();
+});
 applyTheme();
 requestAnimationFrame(() =>
   requestAnimationFrame(() =>
@@ -459,28 +531,86 @@ requestAnimationFrame(() =>
 );
 
 const screenshotDialog = document.querySelector(".screenshot-dialog");
+const screenshotDialogImage = screenshotDialog.querySelector("img");
 document.querySelectorAll("[data-screenshot]").forEach((button) =>
   button.addEventListener("click", () => {
     const source = button.querySelector("img");
-    const target = screenshotDialog.querySelector("img");
-    target.src = source.src;
-    target.alt = source.alt;
+    screenshotDialogImage.src = source.src;
+    screenshotDialogImage.alt = source.alt;
+    screenshotDialogImage.hidden = false;
     screenshotDialog.showModal();
   }),
 );
 document
   .querySelector("[data-close-screenshot]")
   .addEventListener("click", () => screenshotDialog.close());
-screenshotDialog.addEventListener("click", (event) => {
-  if (event.target !== screenshotDialog) return;
-  const r = screenshotDialog.getBoundingClientRect();
-  if (
-    event.clientX < r.left ||
-    event.clientX > r.right ||
-    event.clientY < r.top ||
-    event.clientY > r.bottom
-  )
-    screenshotDialog.close();
+screenshotDialog.addEventListener("close", () => {
+  screenshotDialogImage.hidden = true;
+  screenshotDialogImage.removeAttribute("src");
+  screenshotDialogImage.alt = "";
+});
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  screenshotDialog.addEventListener("click", (event) => {
+    if (event.target !== screenshotDialog) return;
+    const r = screenshotDialog.getBoundingClientRect();
+    if (
+      event.clientX < r.left ||
+      event.clientX > r.right ||
+      event.clientY < r.top ||
+      event.clientY > r.bottom
+    )
+      screenshotDialog.close();
+  });
+}
+
+document.querySelectorAll("[data-copy-target]").forEach((button) => {
+  let resetTimer = 0;
+  let copyEpoch = 0;
+  const status = button.closest(".plugin-card")?.querySelector("[data-copy-status]");
+  copyResetCleanups.push(() => {
+    copyEpoch++;
+    clearTimeout(resetTimer);
+    resetTimer = 0;
+    if (status) status.textContent = "";
+  });
+  button.addEventListener("click", async () => {
+    const target = document.getElementById(button.dataset.copyTarget);
+    if (!target) return;
+    const epoch = ++copyEpoch;
+    const text = target.textContent.trim();
+    const english = pageLanguage === "en";
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {}
+    if (epoch !== copyEpoch) return;
+    if (!copied) {
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      try {
+        copied = document.execCommand("copy");
+      } catch {}
+      selection?.removeAllRanges();
+    }
+    const label = copied
+      ? english ? "Copied" : "已复制"
+      : english ? "Select to copy" : "请手动复制";
+    button.textContent = label;
+    if (status) status.textContent = label;
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      resetTimer = 0;
+      if (epoch !== copyEpoch) return;
+      button.textContent = pageLanguage === "en" ? copy.en.copyUrl : "复制地址";
+      if (status) status.textContent = "";
+    }, 2200);
+  });
 });
 // The readable page and real screenshots remain available if WebGL or its module fails.
 import("./scene.js").catch(() =>
@@ -529,6 +659,10 @@ const headFields = [
   ['meta[property="og:description"]', "content"],
   ['meta[property="og:url"]', "content"],
   ['meta[property="og:locale"]', "content"],
+  ['meta[property="og:image"]', "content"],
+  ['meta[name="twitter:title"]', "content"],
+  ['meta[name="twitter:description"]', "content"],
+  ['meta[name="twitter:image"]', "content"],
   ['link[rel="canonical"]', "href"],
   ['meta[name="dsh-page-language"]', "content"],
 ];
@@ -613,6 +747,8 @@ const revealSelector = [
   ".project-boundary",
   ".line-heading",
   ".line-card",
+  ".plugin-card",
+  ".status-strip",
   ".desktop-shot",
   ".desktop-notes article",
   ".guide-link-grid a",
@@ -642,7 +778,7 @@ if ("IntersectionObserver" in window) {
 }
 
 // A soft light follows the pointer across cards and lights the nearest stretch of their border.
-document.querySelectorAll(".folder-visual, .choice-card, .line-card, .download-shell").forEach((card) => {
+document.querySelectorAll(".folder-visual, .choice-card, .line-card, .plugin-card, .status-strip, .download-shell").forEach((card) => {
   card.classList.add("spot");
   card.addEventListener(
     "pointermove",
@@ -756,10 +892,9 @@ document.querySelectorAll(".folder-visual").forEach((surface) => {
 document.querySelectorAll(".download-button, .panel-download, .nav-download").forEach((button) => button.classList.add("sheen"));
 
 // After the hero, a slim bar keeps navigation and the download one click away.
-const bar = document.createElement("div");
+const bar = document.createElement("nav");
 bar.className = "float-bar";
-bar.setAttribute("role", "navigation");
-bar.setAttribute("aria-label", "Quick navigation");
+bar.setAttribute("aria-label", pageLanguage === "en" ? "Quick" : "快速跳转");
 bar.inert = true;
 const barLinks = [...document.querySelectorAll(".site-header nav .nav-wide")]
   .map((link) => link.cloneNode(true))

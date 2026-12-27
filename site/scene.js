@@ -329,7 +329,7 @@ hero.addEventListener("pointerdown", (event) => {
 let baseY = 0,
   sinkDepth = 0;
 addEventListener("scroll", () => !paused && wake(), { passive: true });
-const mobile_shore = (width) => (width <= 760 ? 0.205 : 0.255);
+const mobile_shore = (width) => (width <= 760 ? 0.17 : 0.255);
 function size() {
   const width = canvas.clientWidth,
     height = canvas.clientHeight;
@@ -348,14 +348,14 @@ function size() {
   );
   fogUniforms.aspect.value = width / height;
   waterUniforms.aspect.value = width / height;
-  fogUniforms.shore.value = mobile_shore(width);
+  const shoreline = mobile_shore(width);
+  fogUniforms.shore.value = shoreline;
   const mobile = width <= 760;
   const viewHeight = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 8;
   const viewWidth = viewHeight * camera.aspect;
-  const panelScale = (viewWidth * (mobile ? 0.86 : 0.52)) / w;
-  const shoreline = mobile ? 0.205 : 0.255;
+  const panelScale = (viewWidth * (mobile ? 0.84 : 0.52)) / w;
   panel.scale.setScalar(panelScale);
-  baseY = viewHeight * (shoreline - 0.5 + 0.015) + h * panelScale / 2;
+  baseY = viewHeight * (shoreline - 0.5 + 0.012) + h * panelScale / 2;
   sinkDepth = h * panelScale * 0.55;
   panel.position.set(mobile ? 0 : viewWidth * 0.175, baseY, 0);
   waterUniforms.shore.value = shoreline;

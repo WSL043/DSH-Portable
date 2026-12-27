@@ -233,3 +233,32 @@ test("Star links point at the repository, and usage guides are crawlable HTML", 
     await access(new URL(image, guideUrl));
   }
 });
+
+test("website reflects current v0.9.26 stable, Shell Contract 4, 5-platform core window, and 1.x boundaries in both languages", async () => {
+  const english = await readFile(new URL("../build/site/en/index.html", import.meta.url), "utf8");
+  for (const doc of [html, english]) {
+    assert.match(doc, /v0\.9\.26/);
+    assert.match(doc, /Shell Contract 4/);
+    assert.match(doc, /0\.4\.0-rc\.1/);
+    assert.match(doc, /0\.3\.0-rc\.5/);
+    assert.match(doc, /v1\.0\.0-rc\.1/);
+    assert.match(doc, /https:\/\/cdn\.jsdelivr\.net\/gh\/WSL043\/DSH-Portable-Updates@market-index\/awesome-index\.json/);
+  }
+  assert.match(html, /Shift/);
+  assert.match(english, /Shift/);
+});
+
+test("website uses modern accessible dialog, FOUC-free theme handling, and explicit toolbar image dimensions", async () => {
+  const guideJs = await readFile(new URL("../site/guide.js", import.meta.url), "utf8");
+  assert.match(html, /<meta name="color-scheme" content="dark light">/);
+  assert.match(html, /<dialog class="screenshot-dialog" closedby="any"/);
+  assert.match(app, /"closedBy" in HTMLDialogElement\.prototype/);
+  assert.match(html, /windows-navigation-dark\.png"[^>]*width="1296"[^>]*height="36"/);
+  assert.match(app, /createElement\("nav"\)/);
+  assert.match(app, /addEventListener\("storage"/);
+  assert.match(guideJs, /addEventListener\('storage'/);
+  assert.match(css, /@media \(prefers-color-scheme: light\)/);
+  assert.match(css, /@media \(forced-colors: active\)/);
+  assert.doesNotMatch(app, /zhCopy\.get\(["']copyUrl["']\)/);
+  assert.match(html, /请一并复制旁边的 <code>DSH-Portable-data<\/code>/);
+});
