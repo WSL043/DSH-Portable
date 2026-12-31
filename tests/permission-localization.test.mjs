@@ -25,3 +25,34 @@ test('official preset slot supplies localization only when both ends are wired',
   assert.throws(() => verifyPermissionLocalization(settings, slot), /conversation permission localization/)
   assert.throws(() => verifyPermissionLocalization(presets, ''), /conversation permission localization/)
 })
+
+test('official 0.4.1+ unified PermissionModeRegistry localizes settings and conversation slot (including minified bundles)', () => {
+  const unifiedMinified = [
+    '"preset.readOnly":`仅可查看`,"preset.workspaceWrite":`工作区内修改`,"preset.fullAccess":`完全权限`',
+    'function displayPermissionPreset(value,name,t){return t?.(value)??name}',
+    'ctx.reflect.provide(`permissionModes`,registry);',
+    'registry.register(`read-only`,option=>({label:displayPermissionPreset(`read-only`,option.name,tAccess)}));',
+    'registry.register(`workspace-write`,option=>({label:displayPermissionPreset(`workspace-write`,option.name,tAccess)}));',
+    'registry.register(FULL_ACCESS_PRESET,option=>({label:displayPermissionPreset(FULL_ACCESS_PRESET,option.name,tAccess)}));',
+    'hooks:{permissionModes:registry.store};ctx.slots.inject(`conversation.input.permission`,()=>({}))',
+  ].join('')
+  const slotMinified = 'renderSlot(`conversation.input.permission`,{locked})'
+
+  verifyPermissionLocalization(unifiedMinified, slotMinified)
+  assert.throws(
+    () => verifyPermissionLocalization(unifiedMinified.replace('workspace-write', 'other-preset'), slotMinified),
+    /settings localization/,
+  )
+  assert.throws(
+    () => verifyPermissionLocalization(unifiedMinified.replace('permissionModes:registry.store', 'permissionModes:null'), slotMinified),
+    /settings localization/,
+  )
+  assert.throws(
+    () => verifyPermissionLocalization(unifiedMinified, 'function optionLabel(){}' + slotMinified),
+    /conversation permission localization/,
+  )
+  assert.throws(
+    () => verifyPermissionLocalization(unifiedMinified, ''),
+    /conversation permission localization/,
+  )
+})
